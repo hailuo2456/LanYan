@@ -3,6 +3,7 @@ package com.lanyan.chat.domain
 import com.lanyan.chat.data.local.MemoryEntity
 import com.lanyan.chat.data.local.MessageEntity
 import com.lanyan.chat.data.model.ApiSettings
+import com.lanyan.chat.data.model.DeliveryStatus
 import com.lanyan.chat.data.model.MemoryCategory
 import com.lanyan.chat.data.model.MessageRole
 import com.lanyan.chat.data.model.PromptMessage
@@ -17,9 +18,11 @@ class MemoryConsolidator(
 ) {
     suspend fun learnFromTurn(userText: String, conversationId: String): Int {
         val candidates = extract(userText, conversationId)
+        if (candidates.isEmpty()) return 0
+        // 只取一次全表：候选记忆逐条去重时不必反复查询（原来是 N+1 次全表扫描）。
+        val existing = memoryRepository.allMemories().toMutableList()
         var changes = 0
         candidates.forEach { candidate ->
-            val existing = memoryRepository.allMemories()
             val duplicate = existing.firstOrNull { memory ->
                 memory.category == candidate.category &&
                     (memory.content.equals(candidate.content, ignoreCase = true) ||
@@ -27,17 +30,19 @@ class MemoryConsolidator(
             }
             if (duplicate == null) {
                 memoryRepository.save(candidate)
+                existing += candidate
                 changes++
             } else if (duplicate.content != candidate.content) {
-                memoryRepository.save(
-                    duplicate.copy(
-                        content = candidate.content,
-                        importance = maxOf(duplicate.importance, candidate.importance),
-                        updatedAt = System.currentTimeMillis(),
-                        sourceConversationId = conversationId,
-                        enabled = true,
-                    ),
+                val merged = duplicate.copy(
+                    content = candidate.content,
+                    importance = maxOf(duplicate.importance, candidate.importance),
+                    updatedAt = System.currentTimeMillis(),
+                    sourceConversationId = conversationId,
+                    enabled = true,
                 )
+                memoryRepository.save(merged)
+                // 同步内存副本，避免同一次调用里重复合并
+                existing[existing.indexOf(duplicate)] = merged
                 changes++
             }
         }
@@ -46,9 +51,13 @@ class MemoryConsolidator(
 
     suspend fun summarizeIfNeeded(conversationId: String, settings: ApiSettings): Boolean {
         val conversation = chatRepository.getConversation(conversationId)
-        val messages = chatRepository.currentMessages(conversationId)
-            .filter { it.content.isNotBlank() || it.imagePaths.isNotBlank() }
-        val existing = messages.take(conversation?.summarizedMessageCount ?: 0).size
+        // 只统计能进入上下文的消息（与 MemoryEngine 保持同一口径）：
+        // 失败的消息虽然保留了半截内容，但不会发给模型，若把它们计入摘要条数，
+        // summarizedMessageCount 就会偏大，MemoryEngine 里 drop(index) 会多跳过正常消息。
+        val messages = chatRepository.currentMessages(conversationId).countableForContext()
+        val existing = messages
+            .take(conversation?.summarizedMessageCount ?: 0)
+            .count { it.content.isNotBlank() || it.imagePaths.isNotBlank() }
         if (messages.size - existing < SUMMARY_INTERVAL || messages.size <= KEEP_RECENT) return false
         val end = messages.size - KEEP_RECENT
         val toSummarize = messages.take(end).drop(existing)
@@ -76,6 +85,13 @@ class MemoryConsolidator(
         chatRepository.updateSummary(conversationId, summary, end)
         return true
     }
+
+    /**
+     * 与 [MemoryEngine] 保持同一口径：失败的回复只保留半截内容，不应算作已进入上下文。
+     * 图片消息即使没有文字也要计入，因为用户确实发过它们。
+     */
+    private fun List<MessageEntity>.countableForContext(): List<MessageEntity> =
+        filter { it.status != DeliveryStatus.ERROR && (it.content.isNotBlank() || it.imagePaths.isNotBlank()) }
 
     private fun extract(text: String, conversationId: String): List<MemoryEntity> {
         val now = System.currentTimeMillis()

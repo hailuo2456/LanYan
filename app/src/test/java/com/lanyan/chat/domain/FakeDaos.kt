@@ -1,0 +1,162 @@
+package com.lanyan.chat.domain
+
+import com.lanyan.chat.data.local.ConversationDao
+import com.lanyan.chat.data.local.ConversationEntity
+import com.lanyan.chat.data.local.MemoryDao
+import com.lanyan.chat.data.local.MemoryEntity
+import com.lanyan.chat.data.local.MessageDao
+import com.lanyan.chat.data.local.MessageEntity
+import com.lanyan.chat.data.model.ApiSettings
+import com.lanyan.chat.data.model.MessageRole
+import com.lanyan.chat.data.model.PromptMessage
+import com.lanyan.chat.data.remote.ModelGateway
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+
+/**
+ * 测试用的内存版 DAO / 网关。
+ *
+ * 仓库层（ChatRepository / MemoryRepository）虽然是具体类，但只依赖 DAO 接口，
+ * 因此直接注入这些假实现就能覆盖真实逻辑，不需要给生产代码加接口。
+ */
+
+class FakeConversationDao : ConversationDao {
+    val rows = mutableListOf<ConversationEntity>()
+
+    override fun observeAll(): Flow<List<ConversationEntity>> =
+        MutableStateFlow(rows.sortedByDescending { it.updatedAt })
+
+    override suspend fun get(id: String): ConversationEntity? = rows.firstOrNull { it.id == id }
+
+    override suspend fun upsert(conversation: ConversationEntity) {
+        rows.removeAll { it.id == conversation.id }
+        rows += conversation
+    }
+
+    override suspend fun update(conversation: ConversationEntity) = upsert(conversation)
+
+    override suspend fun delete(conversation: ConversationEntity) {
+        rows.removeAll { it.id == conversation.id }
+    }
+
+    override suspend fun rename(id: String, title: String) = edit(id) { it.copy(title = title, autoTitled = true) }
+
+    override suspend fun clearSummary(id: String) =
+        edit(id) { it.copy(summary = "", summarizedMessageCount = 0) }
+
+    override suspend fun setAiAvatar(id: String, path: String?) = edit(id) { it.copy(aiAvatarPath = path) }
+
+    override suspend fun setUserAvatar(id: String, path: String?) = edit(id) { it.copy(userAvatarPath = path) }
+
+    override suspend fun setPrompt(id: String, prompt: String?) = edit(id) { it.copy(systemPrompt = prompt) }
+
+    override suspend fun setModelProfile(id: String, profileId: String?) =
+        edit(id) { it.copy(modelProfileId = profileId) }
+
+    private fun edit(id: String, transform: (ConversationEntity) -> ConversationEntity) {
+        val index = rows.indexOfFirst { it.id == id }
+        if (index >= 0) rows[index] = transform(rows[index])
+    }
+}
+
+class FakeMessageDao : MessageDao {
+    val rows = mutableListOf<MessageEntity>()
+
+    override fun observeForConversation(conversationId: String): Flow<List<MessageEntity>> =
+        MutableStateFlow(ordered(conversationId))
+
+    override suspend fun getForConversation(conversationId: String): List<MessageEntity> =
+        ordered(conversationId)
+
+    override suspend fun get(id: String): MessageEntity? = rows.firstOrNull { it.id == id }
+
+    override suspend fun upsert(message: MessageEntity) {
+        rows.removeAll { it.id == message.id }
+        rows += message
+    }
+
+    override suspend fun update(message: MessageEntity) = upsert(message)
+
+    override suspend fun delete(message: MessageEntity) {
+        rows.removeAll { it.id == message.id }
+    }
+
+    override suspend fun deleteForConversation(conversationId: String) {
+        rows.removeAll { it.conversationId == conversationId }
+    }
+
+    override suspend fun countAll(): Int = rows.size
+
+    override suspend fun getRecentUserMessages(limit: Int): List<MessageEntity> = rows
+        .filter { it.role == MessageRole.USER }
+        .sortedWith(compareByDescending<MessageEntity> { it.createdAt }.thenByDescending { it.id })
+        .take(limit)
+
+    override suspend fun getFirstForConversation(conversationId: String, limit: Int): List<MessageEntity> =
+        ordered(conversationId).take(limit)
+
+    private fun ordered(conversationId: String): List<MessageEntity> = rows
+        .filter { it.conversationId == conversationId }
+        .sortedWith(compareBy<MessageEntity> { it.createdAt }.thenBy { it.id })
+}
+
+class FakeMemoryDao : MemoryDao {
+    val rows = mutableListOf<MemoryEntity>()
+
+    override fun observeAll(): Flow<List<MemoryEntity>> =
+        MutableStateFlow(rows.sortedByDescending { it.updatedAt })
+
+    override suspend fun getEnabled(): List<MemoryEntity> =
+        rows.filter { it.enabled }.sortedByDescending { it.updatedAt }
+
+    override suspend fun getAll(): List<MemoryEntity> = rows.sortedByDescending { it.updatedAt }
+
+    override suspend fun get(id: String): MemoryEntity? = rows.firstOrNull { it.id == id }
+
+    override suspend fun upsert(memory: MemoryEntity) {
+        rows.removeAll { it.id == memory.id }
+        rows += memory
+    }
+
+    override suspend fun update(memory: MemoryEntity) = upsert(memory)
+
+    override suspend fun delete(memory: MemoryEntity) {
+        rows.removeAll { it.id == memory.id }
+    }
+
+    override suspend fun clear() = rows.clear()
+
+    override suspend fun deleteByIds(ids: List<String>) {
+        rows.removeAll { it.id in ids }
+    }
+}
+
+/** 记录调用次数与入参，方便断言「不该被调用」这类契约。 */
+class FakeModelGateway(private var reply: String = "模拟摘要") : ModelGateway {
+    val calls = mutableListOf<List<PromptMessage>>()
+
+    var nextReply: String
+        get() = reply
+        set(value) {
+            reply = value
+        }
+
+    override suspend fun streamChat(
+        settings: ApiSettings,
+        messages: List<PromptMessage>,
+        onDelta: (String) -> Unit,
+    ): String {
+        calls += messages
+        onDelta(reply)
+        return reply
+    }
+
+    override suspend fun complete(
+        settings: ApiSettings,
+        messages: List<PromptMessage>,
+        maxTokens: Int,
+    ): String {
+        calls += messages
+        return reply
+    }
+}
