@@ -1,6 +1,7 @@
 package com.lanyan.chat.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,23 +17,41 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+
+private val BODY_SIZE = 17.sp
+private val BODY_LINE_HEIGHT = 30.sp
+private const val TAG_URL = "url"
 
 @Composable
 fun MessageContent(content: String, modifier: Modifier = Modifier) {
@@ -40,37 +59,58 @@ fun MessageContent(content: String, modifier: Modifier = Modifier) {
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         segments.forEach { segment ->
             when (segment) {
-                is Segment.Text -> if (segment.value.isNotBlank()) {
+                is MdSegment.Text -> if (segment.value.isNotBlank()) {
                     MarkdownBlocks(segment.value)
                 }
-                is Segment.Code -> Surface(
-                    color = Color(0xFF171B26),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column {
-                        if (segment.language.isNotBlank()) {
-                            Text(
-                                text = segment.language,
-                                color = Color(0xFF9DA7BA),
-                                fontSize = 12.sp,
-                                modifier = Modifier.padding(start = 14.dp, top = 10.dp),
-                            )
-                        }
-                        SelectionContainer {
-                            Text(
-                                text = segment.value.trim(),
-                                color = Color(0xFFF1F4FA),
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 14.sp,
-                                lineHeight = 22.sp,
-                                modifier = Modifier
-                                    .horizontalScroll(rememberScrollState())
-                                    .padding(14.dp),
-                            )
-                        }
-                    }
+                is MdSegment.Code -> CodeBlock(segment.language, segment.value)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CodeBlock(language: String, code: String) {
+    val clipboard = LocalClipboardManager.current
+    Surface(
+        color = Color(0xFF171B26),
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 14.dp, end = 6.dp, top = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = language.ifBlank { "代码" },
+                    color = Color(0xFF9DA7BA),
+                    fontSize = 12.sp,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = { clipboard.setText(AnnotatedString(code.trim())) }) {
+                    Icon(
+                        Icons.Rounded.ContentCopy,
+                        contentDescription = null,
+                        tint = Color(0xFF9DA7BA),
+                        modifier = Modifier.height(14.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text("复制", color = Color(0xFF9DA7BA), fontSize = 12.sp)
                 }
+            }
+            SelectionContainer {
+                Text(
+                    text = code.trim(),
+                    color = Color(0xFFF1F4FA),
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 14.sp,
+                    lineHeight = 22.sp,
+                    modifier = Modifier
+                        .horizontalScroll(rememberScrollState())
+                        .padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 14.dp),
+                )
             }
         }
     }
@@ -83,66 +123,42 @@ private fun MarkdownBlocks(value: String) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             blocks.forEach { block ->
                 when (block) {
-                    is MarkdownBlock.Heading -> Text(
-                        text = inlineMarkdown(block.text),
+                    is MdBlock.Heading -> MarkdownText(
+                        text = inlineOf(block.text),
                         fontSize = when (block.level) {
                             1 -> 24.sp
                             2 -> 21.sp
-                            else -> 18.sp
+                            else -> 19.sp
                         },
                         lineHeight = when (block.level) {
                             1 -> 32.sp
                             2 -> 29.sp
-                            else -> 26.sp
+                            else -> 27.sp
                         },
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(top = if (block.level == 1) 6.dp else 2.dp),
+                        modifier = Modifier.padding(top = if (block.level == 1) 6.dp else 3.dp),
                     )
 
-                    is MarkdownBlock.Paragraph -> Text(
-                        text = inlineMarkdown(block.text),
-                        fontSize = 17.sp,
-                        lineHeight = 30.sp,
+                    is MdBlock.Paragraph -> MarkdownText(
+                        text = inlineOf(block.text),
+                        fontSize = BODY_SIZE,
+                        lineHeight = BODY_LINE_HEIGHT,
                         fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurface,
                     )
 
-                    is MarkdownBlock.Bullet -> Row {
-                        Text(
-                            text = "•  ",
-                            fontSize = 17.sp,
-                            lineHeight = 30.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                        Text(
-                            text = inlineMarkdown(block.text),
-                            fontSize = 17.sp,
-                            lineHeight = 30.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
+                    is MdBlock.Bullet -> ListRow(
+                        marker = "•",
+                        level = block.level,
+                        text = inlineOf(block.text),
+                    )
 
-                    is MarkdownBlock.Ordered -> Row {
-                        Text(
-                            text = "${block.number}. ",
-                            fontSize = 17.sp,
-                            lineHeight = 30.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                        Text(
-                            text = inlineMarkdown(block.text),
-                            fontSize = 17.sp,
-                            lineHeight = 30.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
+                    is MdBlock.Ordered -> ListRow(
+                        marker = "${block.number}.",
+                        level = block.level,
+                        text = inlineOf(block.text),
+                    )
 
-                    is MarkdownBlock.Quote -> Row(modifier = Modifier.height(IntrinsicSize.Min)) {
+                    is MdBlock.Quote -> Row(modifier = Modifier.height(IntrinsicSize.Min)) {
                         Box(
                             modifier = Modifier
                                 .width(3.dp)
@@ -150,17 +166,19 @@ private fun MarkdownBlocks(value: String) {
                                 .background(MaterialTheme.colorScheme.primary),
                         )
                         Spacer(Modifier.width(10.dp))
-                        Text(
-                            text = inlineMarkdown(block.text),
+                        MarkdownText(
+                            text = inlineOf(block.text),
                             fontSize = 16.sp,
                             lineHeight = 27.sp,
-                            fontStyle = FontStyle.Italic,
                             fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            italic = true,
+                            modifier = Modifier.weight(1f),
                         )
                     }
 
-                    is MarkdownBlock.Divider -> HorizontalDivider(
+                    is MdBlock.Table -> MarkdownTable(block)
+
+                    MdBlock.Divider -> HorizontalDivider(
                         color = MaterialTheme.colorScheme.outlineVariant,
                         modifier = Modifier.padding(vertical = 4.dp),
                     )
@@ -170,110 +188,156 @@ private fun MarkdownBlocks(value: String) {
     }
 }
 
-private sealed interface Segment {
-    data class Text(val value: String) : Segment
-    data class Code(val language: String, val value: String) : Segment
+/**
+ * 带链接处理的文本。用 `onTextLayout` 拿到排版结果，点击时把坐标换算成字符偏移，
+ * 再反查该位置上的链接标注 —— 这样链接才真的能点开，而不是只有下划线样式。
+ */
+@Composable
+private fun MarkdownText(
+    text: AnnotatedString,
+    fontSize: TextUnit,
+    lineHeight: TextUnit,
+    fontWeight: FontWeight,
+    modifier: Modifier = Modifier,
+    italic: Boolean = false,
+) {
+    val uriHandler = LocalUriHandler.current
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val clickable = text.getStringAnnotations(TAG_URL, 0, text.length).isNotEmpty()
+
+    Text(
+        text = text,
+        fontSize = fontSize,
+        lineHeight = lineHeight,
+        fontWeight = fontWeight,
+        fontStyle = if (italic) FontStyle.Italic else null,
+        color = MaterialTheme.colorScheme.onSurface,
+        onTextLayout = { layout = it },
+        modifier = if (clickable) {
+            modifier.pointerInput(text) {
+                detectTapGestures { position ->
+                    layout?.let { result ->
+                        val offset = result.getOffsetForPosition(position)
+                        text.getStringAnnotations(TAG_URL, offset, offset)
+                            .firstOrNull()
+                            ?.let { annotation -> runCatching { uriHandler.openUri(annotation.item) } }
+                    }
+                }
+            }
+        } else {
+            modifier
+        },
+    )
 }
 
-private sealed interface MarkdownBlock {
-    data class Heading(val level: Int, val text: String) : MarkdownBlock
-    data class Paragraph(val text: String) : MarkdownBlock
-    data class Bullet(val text: String) : MarkdownBlock
-    data class Ordered(val number: Int, val text: String) : MarkdownBlock
-    data class Quote(val text: String) : MarkdownBlock
-    data object Divider : MarkdownBlock
-}
-
-private fun parseCodeSegments(content: String): List<Segment> {
-    val result = mutableListOf<Segment>()
-    val regex = Regex("```([\\w+#.-]*)\\s*\\n?([\\s\\S]*?)```")
-    var cursor = 0
-    regex.findAll(content).forEach { match ->
-        if (match.range.first > cursor) result += Segment.Text(content.substring(cursor, match.range.first))
-        result += Segment.Code(match.groupValues[1], match.groupValues[2])
-        cursor = match.range.last + 1
+@Composable
+private fun ListRow(marker: String, level: Int, text: AnnotatedString) {
+    Row(modifier = Modifier.fillMaxWidth().padding(start = (level * 16).dp)) {
+        Text(
+            text = marker,
+            fontSize = BODY_SIZE,
+            lineHeight = BODY_LINE_HEIGHT,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        Spacer(Modifier.width(8.dp))
+        MarkdownText(
+            text = text,
+            fontSize = BODY_SIZE,
+            lineHeight = BODY_LINE_HEIGHT,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.weight(1f),
+        )
     }
-    if (cursor < content.length) result += Segment.Text(content.substring(cursor))
-    if (result.isEmpty()) result += Segment.Text(content)
-    return result
 }
 
-private fun parseMarkdownBlocks(value: String): List<MarkdownBlock> {
-    val blocks = mutableListOf<MarkdownBlock>()
-    val paragraph = StringBuilder()
-    fun flushParagraph() {
-        val text = paragraph.toString().trim()
-        if (text.isNotBlank()) blocks += MarkdownBlock.Paragraph(text)
-        paragraph.clear()
-    }
-
-    value.trim().lines().forEach { rawLine ->
-        val line = rawLine.trimEnd()
-        val heading = Regex("^(#{1,6})\\s+(.+?)(?:\\s+#+)?$").find(line)
-        val bullet = Regex("^[-*+]\\s+(.+)$").find(line)
-        val ordered = Regex("^(\\d{1,3})[.、]\\s+(.+)$").find(line)
-        when {
-            line.isBlank() -> flushParagraph()
-            heading != null -> {
-                flushParagraph()
-                blocks += MarkdownBlock.Heading(heading.groupValues[1].length.coerceAtMost(3), heading.groupValues[2])
+/**
+ * 表格：整体可横向滚动，避免列多时把手机屏幕撑破；
+ * 列对齐方式来自分隔行里的 `:`。
+ */
+@Composable
+private fun MarkdownTable(block: MdBlock.Table) {
+    val border = MaterialTheme.colorScheme.outlineVariant
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = androidx.compose.foundation.BorderStroke(1.dp, border),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier
+                .horizontalScroll(rememberScrollState())
+                .padding(1.dp),
+        ) {
+            Row(modifier = Modifier.background(MaterialTheme.colorScheme.surfaceVariant)) {
+                block.headers.forEachIndexed { index, header ->
+                    TableCell(
+                        text = inlineOf(header),
+                        align = block.alignments.getOrElse(index) { TableAlign.START },
+                        weight = FontWeight.SemiBold,
+                    )
+                }
             }
-            bullet != null -> {
-                flushParagraph()
-                blocks += MarkdownBlock.Bullet(bullet.groupValues[1])
-            }
-            ordered != null -> {
-                flushParagraph()
-                blocks += MarkdownBlock.Ordered(ordered.groupValues[1].toInt(), ordered.groupValues[2])
-            }
-            line.startsWith(">") -> {
-                flushParagraph()
-                blocks += MarkdownBlock.Quote(line.removePrefix(">").trim())
-            }
-            Regex("^([-*_])\\1{2,}$").matches(line) -> {
-                flushParagraph()
-                blocks += MarkdownBlock.Divider
-            }
-            else -> {
-                if (paragraph.isNotEmpty()) paragraph.append('\n')
-                paragraph.append(line)
+            block.rows.forEach { row ->
+                HorizontalDivider(color = border)
+                Row {
+                    row.forEachIndexed { index, cell ->
+                        TableCell(
+                            text = inlineOf(cell),
+                            align = block.alignments.getOrElse(index) { TableAlign.START },
+                            weight = FontWeight.Normal,
+                        )
+                    }
+                }
             }
         }
     }
-    flushParagraph()
-    return blocks
 }
 
-private fun inlineMarkdown(text: String): AnnotatedString = buildAnnotatedString {
-    val regex = Regex("(\\*\\*[^*]+\\*\\*|\\*[^*\\s][^*]*\\*|`[^`]+`|\\[[^\\]]+]\\([^)]+\\))")
-    var cursor = 0
-    regex.findAll(text).forEach { match ->
-        append(text.substring(cursor, match.range.first))
-        val value = match.value
-        when {
-            value.startsWith("**") -> {
-                pushStyle(SpanStyle(fontWeight = FontWeight.Bold))
-                append(value.removeSurrounding("**"))
-                pop()
-            }
-            value.startsWith("*") -> {
-                pushStyle(SpanStyle(fontStyle = FontStyle.Italic))
-                append(value.removeSurrounding("*"))
-                pop()
-            }
-            value.startsWith("`") -> {
-                pushStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = Color(0x18000088)))
-                append(value.removeSurrounding("`"))
-                pop()
-            }
-            else -> {
-                val label = Regex("^\\[([^\\]]+)]").find(value)?.groupValues?.get(1).orEmpty().ifBlank { value }
-                pushStyle(SpanStyle(color = Color(0xFF4D6BFE), textDecoration = TextDecoration.None))
-                append(label)
-                pop()
+@Composable
+private fun TableCell(text: AnnotatedString, align: TableAlign, weight: FontWeight) {
+    MarkdownText(
+        text = text,
+        fontSize = 15.sp,
+        lineHeight = 24.sp,
+        fontWeight = weight,
+        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+    )
+}
+
+/** 把 [InlineRun] 列表烘成带样式的 AnnotatedString，同时写入链接标注。 */
+@Composable
+private fun inlineOf(text: String): AnnotatedString {
+    val runs = remember(text) { parseInline(text) }
+    val linkColor = MaterialTheme.colorScheme.primary
+    val codeBg = MaterialTheme.colorScheme.surfaceVariant
+    return remember(runs, linkColor, codeBg) {
+        buildAnnotatedString {
+            runs.forEach { run ->
+                val style = SpanStyle(
+                    fontWeight = if (run.bold) FontWeight.Bold else null,
+                    fontStyle = if (run.italic) FontStyle.Italic else null,
+                    fontFamily = if (run.code) FontFamily.Monospace else null,
+                    background = if (run.code) codeBg else Color.Unspecified,
+                    textDecoration = when {
+                        run.strike -> TextDecoration.LineThrough
+                        run.linkUrl != null -> TextDecoration.Underline
+                        else -> null
+                    },
+                    color = if (run.linkUrl != null) linkColor else Color.Unspecified,
+                )
+                if (run.linkUrl != null) {
+                    pushStringAnnotation(TAG_URL, run.linkUrl)
+                    pushStyle(style)
+                    append(run.text)
+                    pop()
+                    pop()
+                } else {
+                    pushStyle(style)
+                    append(run.text)
+                    pop()
+                }
             }
         }
-        cursor = match.range.last + 1
     }
-    append(text.substring(cursor))
 }
