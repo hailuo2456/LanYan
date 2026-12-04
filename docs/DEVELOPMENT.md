@@ -34,26 +34,35 @@ app/src/main/java/com/lanyan/chat/
     local/
       Entities.kt        ConversationEntity / MessageEntity / MemoryEntity
       Daos.kt            ConversationDao / MessageDao / MemoryDao
-      LanYanDatabase.kt  数据库定义与 1→5 迁移
+      LanYanDatabase.kt  数据库定义与 1→6 迁移
       SettingsStore.kt   DataStore 偏好 + EncryptedSharedPreferences 密钥
       AvatarStorage.kt   头像文件（用户 / AI / 会话 / 草稿）
       ChatImageStorage.kt 聊天图片（尽量保留原图字节）
+      AttachmentStorage.kt 附件存储与编码识别（BOM / UTF-8 / GB18030）
       ImageDecoding.kt   采样解码 + EXIF 旋转
-    model/Models.kt      ApiSettings、ModelProfile、PromptMessage 等
+    model/
+      Models.kt          ApiSettings、ModelProfile、PromptMessage 等
+      ReasoningParams.kt 思考强度到各厂商请求参数的映射
     remote/
       ApiEndpoint.kt     接口地址规范化（自动补 /chat/completions）
       OpenAiClient.kt    SSE 流式与非流式请求，多模态 content 组装
     repository/
       ChatRepository.kt  会话、消息、群组、模型绑定
       MemoryRepository.kt 长期记忆读写
+    archive/
+      ArchiveModels.kt   归档 DTO（manifest / conversation / message）
+      ArchiveMapper.kt   实体与归档互转（纯函数）
+      ArchivePackage.kt  zip 读写与安全校验（防路径穿越与压缩炸弹）
+      ChatArchiveService.kt 导出到下载目录、从 zip 导入
   domain/
     MemoryEngine.kt      系统提示词 + 记忆 + 摘要 + 上下文
     MemoryConsolidator.kt 自动提取记忆、按 12 条合并摘要
     MemoryRetriever.kt   关键词 / bigram / 重要性 / 时间衰减打分
     SuggestionEngine.kt  首页开场问题生成、标题清洗
+    AttachmentReader.kt  附件正文展开与截断
   ui/
     MainViewModel.kt     会话状态、发送、群组回复、草稿、模型选择
-    components/          抽屉、消息渲染、头像裁剪、对话设置
+    components/          抽屉、消息渲染、Markdown 解析、头像裁剪、对话设置
     screens/             聊天 / 设置 / 记忆中心
     theme/               颜色与主题
 ```
@@ -94,6 +103,7 @@ app/src/main/java/com/lanyan/chat/
 | 2 → 3 | `conversations.aiAvatarPath`、`systemPrompt`；`messages.imagePaths` |
 | 3 → 4 | `conversations.userAvatarPath` |
 | 4 → 5 | `conversations.isGroup`、`memberIds`、`modelProfileId`；`messages.senderConversationId`、`senderName` |
+| 5 → 6 | `messages.attachmentPaths` |
 
 修改实体后必须：升 `@Database(version)` → 补对应 `Migration` → 在 `LanYanApplication` 注册 → 让 KSP 重新导出 `app/schemas/.../*.json`，并核对 schema 与迁移 SQL 一致。
 

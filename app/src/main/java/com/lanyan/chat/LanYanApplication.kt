@@ -53,6 +53,6 @@ class AppContainer(context: android.content.Context) {
     val memoryEngine = MemoryEngine(memoryRepository, AttachmentReader())
     val memoryConsolidator = MemoryConsolidator(memoryRepository, chatRepository, modelGateway)
     val suggestionEngine = SuggestionEngine(modelGateway)
-    val chatExportService = ChatExportService(appContext, database, "1.6.4")
+    val chatExportService = ChatExportService(appContext, database, "1.7.0")
     val chatImportService = ChatImportService(appContext, database)
 }
