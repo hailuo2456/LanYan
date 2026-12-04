@@ -219,4 +219,74 @@ class MarkdownTest {
         val runs = parseInline("*斜体里有**加粗**部分*")
         assertTrue(runs.any { it.bold && it.italic })
     }
+
+    // ---------- 表格列宽分配 ----------
+
+    /**
+     * 列宽要跟着内容走。等宽分列时，「关系型数据库（RDBMS）」这种长内容
+     * 会被挤在 1/3 宽里疯狂换行，而「所属」这种短列却浪费空间。
+     */
+    @Test
+    fun `wider columns get more weight`() {
+        val block = parseMarkdownBlocks(
+            """
+            | 简称 | 很长的说明文字需要更多宽度 |
+            | --- | --- |
+            | A | 这里是一段相当长相当长的描述内容 |
+            | B | 另一段同样很长的描述内容在这里 |
+            """.trimIndent(),
+        ).filterIsInstance<MdBlock.Table>().single()
+
+        val weights = columnWeights(block)
+        assertEquals(2, weights.size)
+        assertTrue("长列权重应大于短列：$weights", weights[1] > weights[0])
+    }
+
+    @Test
+    fun `weight growth is compressed so narrow columns survive`() {
+        // 一列 2 字、一列 60 字：直接按比例分会把短列压没，开方压缩后差距应明显小于 30 倍
+        val long = "字".repeat(60)
+        val block = parseMarkdownBlocks(
+            """
+            | 键 | $long |
+            | --- | --- |
+            | A | $long |
+            """.trimIndent(),
+        ).filterIsInstance<MdBlock.Table>().single()
+
+        val weights = columnWeights(block)
+        val ratio = weights[1] / weights[0]
+        assertTrue("权重比被压缩到合理范围，实际 $ratio", ratio < 10f)
+        assertTrue("长列仍应更宽", ratio > 1f)
+    }
+
+    /**
+     * 单列表格在 Markdown 里没有实际意义，解析器刻意要求至少两列，
+     * 免得把正文里偶发的「文字 | 文字」误判成表格。
+     */
+    @Test
+    fun `single column pipe line is treated as paragraph`() {
+        val blocks = parseMarkdownBlocks(
+            """
+            | 只有一列 |
+            | --- |
+            | 内容 |
+            """.trimIndent(),
+        )
+        assertTrue("单列表格不应被识别为表格", blocks.none { it is MdBlock.Table })
+    }
+
+    @Test
+    fun `weights are computed for each column`() {
+        val block = parseMarkdownBlocks(
+            """
+            | A | B |
+            | --- | --- |
+            | 1 | 2 |
+            """.trimIndent(),
+        ).filterIsInstance<MdBlock.Table>().single()
+        val weights = columnWeights(block)
+        assertEquals(2, weights.size)
+        assertTrue(weights.all { it > 0f })
+    }
 }

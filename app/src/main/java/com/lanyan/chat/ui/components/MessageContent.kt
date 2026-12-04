@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -252,29 +253,31 @@ private fun ListRow(marker: String, level: Int, text: AnnotatedString) {
 }
 
 /**
- * 表格：整体可横向滚动，避免列多时把手机屏幕撑破；
- * 列对齐方式来自分隔行里的 `:`。
+ * 表格：按内容长度分配列宽，长文本自动换行，整表铺满可用宽度。
+ *
+ * 早先用等宽分列 + 横向滚动，手机上三列各占 1/3，内容一长就换行凌乱、
+ * 右侧还会被裁掉，必须横向滑动才能看完 —— 实测很难用。
+ * 改为按「该列最长内容」加权分配宽度并压缩差距，短列不浪费空间、
+ * 长列拿到更多宽度且换行整齐。
  */
 @Composable
 private fun MarkdownTable(block: MdBlock.Table) {
     val border = MaterialTheme.colorScheme.outlineVariant
+    val weights = remember(block) { columnWeights(block) }
     Surface(
         shape = RoundedCornerShape(10.dp),
         color = MaterialTheme.colorScheme.surface,
         border = androidx.compose.foundation.BorderStroke(1.dp, border),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(
-            modifier = Modifier
-                .horizontalScroll(rememberScrollState())
-                .padding(1.dp),
-        ) {
+        Column(modifier = Modifier.padding(1.dp)) {
             Row(modifier = Modifier.background(MaterialTheme.colorScheme.surfaceVariant)) {
                 block.headers.forEachIndexed { index, header ->
                     TableCell(
                         text = inlineOf(header),
                         align = block.alignments.getOrElse(index) { TableAlign.START },
                         weight = FontWeight.SemiBold,
+                        columnWeight = weights.getOrElse(index) { 1f },
                     )
                 }
             }
@@ -286,6 +289,7 @@ private fun MarkdownTable(block: MdBlock.Table) {
                             text = inlineOf(cell),
                             align = block.alignments.getOrElse(index) { TableAlign.START },
                             weight = FontWeight.Normal,
+                            columnWeight = weights.getOrElse(index) { 1f },
                         )
                     }
                 }
@@ -294,14 +298,38 @@ private fun MarkdownTable(block: MdBlock.Table) {
     }
 }
 
+/**
+ * 计算每列相对权重：取该列最长单元格的字符数，开方压缩差距后限制在 1..6。
+ *
+ * 直接按比例分，一列 60 字对一列 4 字会把短列压到看不清；
+ * 开方后约 7.7 : 2，长短列都能正常显示。
+ */
+internal fun columnWeights(block: MdBlock.Table): List<Float> {
+    val columnCount = block.headers.size
+    if (columnCount == 0) return emptyList()
+    return (0 until columnCount).map { index ->
+        val headerLength = block.headers.getOrNull(index)?.length ?: 0
+        val cellLength = block.rows.maxOfOrNull { it.getOrNull(index)?.length ?: 0 } ?: 0
+        val longest = maxOf(headerLength, cellLength).coerceAtLeast(2)
+        kotlin.math.sqrt(longest.toDouble()).toFloat().coerceIn(1f, 6f)
+    }
+}
+
 @Composable
-private fun TableCell(text: AnnotatedString, align: TableAlign, weight: FontWeight) {
+private fun RowScope.TableCell(
+    text: AnnotatedString,
+    align: TableAlign,
+    weight: FontWeight,
+    columnWeight: Float,
+) {
     MarkdownText(
         text = text,
         fontSize = 15.sp,
         lineHeight = 24.sp,
         fontWeight = weight,
-        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+        modifier = Modifier
+            .weight(columnWeight)
+            .padding(horizontal = 10.dp, vertical = 9.dp),
     )
 }
 
