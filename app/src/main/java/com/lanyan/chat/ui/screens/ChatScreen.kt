@@ -50,9 +50,11 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Image
@@ -130,7 +132,7 @@ private const val MAX_ATTACHMENTS = 3
 @Composable
 fun ChatScreen(
     state: MainUiState,
-    onSend: (String, List<Uri>) -> Unit,
+    onSend: (String, List<Uri>, List<Uri>) -> Unit,
     onStop: () -> Unit,
     onNewChat: () -> Unit,
     onSelectConversation: (String) -> Unit,
@@ -249,7 +251,7 @@ fun ChatScreen(
 private fun ChatContent(
     state: MainUiState,
     compact: Boolean,
-    onSend: (String, List<Uri>) -> Unit,
+    onSend: (String, List<Uri>, List<Uri>) -> Unit,
     onStop: () -> Unit,
     onNewChat: () -> Unit,
     onEnsureSuggestions: () -> Unit,
@@ -267,6 +269,7 @@ private fun ChatContent(
 ) {
     var input by remember { mutableStateOf("") }
     var pendingImages by remember { mutableStateOf<List<Uri>>(emptyList()) }
+    var pendingFiles by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var showDraftSettings by remember { mutableStateOf(false) }
     var showModelPicker by remember { mutableStateOf(false) }
     var showModelLocked by remember { mutableStateOf(false) }
@@ -277,6 +280,14 @@ private fun ChatContent(
     ) { uris ->
         if (uris.isNotEmpty()) {
             pendingImages = (pendingImages + uris).distinct().take(MAX_ATTACHMENTS)
+        }
+    }
+    // 文件选择：允许任意类型，由 AttachmentStorage 判定是否可解析
+    val filePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            pendingFiles = (pendingFiles + uris).distinct().take(MAX_ATTACHMENTS)
         }
     }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -432,10 +443,14 @@ private fun ChatContent(
                 model = state.settings.model,
                 memoryEnabled = state.memoryOverride ?: state.settings.memoryEnabled,
                 pendingImages = pendingImages,
+                pendingFileCount = pendingFiles.size,
                 onPickImage = {
                     imagePicker.launch(
                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
                     )
+                },
+                onPickFile = {
+                    filePicker.launch(arrayOf("*/*"))
                 },
                 onRemoveImage = { uri -> pendingImages = pendingImages - uri },
                 editing = editingMessage != null,
@@ -453,10 +468,11 @@ private fun ChatContent(
                             editingMessage = null
                             input = ""
                         }
-                    } else if ((input.isNotBlank() || pendingImages.isNotEmpty()) && !state.sending) {
-                        onSend(input, pendingImages)
+                    } else if ((input.isNotBlank() || pendingImages.isNotEmpty() || pendingFiles.isNotEmpty()) && !state.sending) {
+                        onSend(input, pendingImages, pendingFiles)
                         input = ""
                         pendingImages = emptyList()
+                        pendingFiles = emptyList()
                     }
                 },
                 onStop = onStop,
@@ -469,7 +485,7 @@ private fun ChatContent(
                     modifier = Modifier.fillMaxSize(),
                     suggestions = state.suggestions,
                     suggestionsLoading = state.suggestionsLoading,
-                    onSuggestion = { onSend(it, emptyList()) },
+                    onSuggestion = { onSend(it, emptyList(), emptyList()) },
                     onEnsureSuggestions = onEnsureSuggestions,
                     onRefreshSuggestions = onRefreshSuggestions,
                     onOpenSettings = if (state.currentConversationId == null) {
@@ -751,6 +767,9 @@ private fun MessageItem(
     val imageFiles = remember(message.imagePaths) {
         message.imagePaths.split('\n').filter { it.isNotBlank() }.map { File(it) }
     }
+    val attachmentFiles = remember(message.attachmentPaths) {
+        message.attachmentPaths.split('\n').filter { it.isNotBlank() }.map { File(it) }
+    }
     var viewingImage by remember { mutableStateOf<File?>(null) }
     if (isUser) {
         // 限制气泡最大宽度：左边不越过 AI 头像所在的列，长消息自动换行
@@ -788,6 +807,35 @@ private fun MessageItem(
                                             .clip(RoundedCornerShape(12.dp))
                                             .clickable { viewingImage = file },
                                     )
+                                }
+                            }
+                        }
+                        if (attachmentFiles.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                attachmentFiles.forEach { file ->
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.Description,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(15.dp),
+                                                tint = MaterialTheme.colorScheme.primary,
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                file.name,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -982,7 +1030,9 @@ private fun ChatInput(
     model: String,
     memoryEnabled: Boolean,
     pendingImages: List<Uri>,
+    pendingFileCount: Int,
     onPickImage: () -> Unit,
+    onPickFile: () -> Unit,
     onRemoveImage: (Uri) -> Unit,
     editing: Boolean,
     onCancelEdit: () -> Unit,
@@ -1065,7 +1115,7 @@ private fun ChatInput(
                     }
                 }
             }
-            val canSend = sending || value.isNotBlank() || pendingImages.isNotEmpty()
+            val canSend = sending || value.isNotBlank() || pendingImages.isNotEmpty() || pendingFileCount > 0
             // 输入框卡片：文字在上，长期记忆与发送等操作放在卡片内部下方
             Surface(
                 shape = RoundedCornerShape(24.dp),
@@ -1116,6 +1166,17 @@ private fun ChatInput(
                             Icon(
                                 Icons.Rounded.Image,
                                 contentDescription = "添加图片",
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                        IconButton(
+                            onClick = onPickFile,
+                            enabled = !sending && !editing && pendingFileCount < MAX_ATTACHMENTS,
+                            modifier = Modifier.size(38.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.AttachFile,
+                                contentDescription = "添加文件",
                                 modifier = Modifier.size(20.dp),
                             )
                         }

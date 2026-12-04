@@ -3,6 +3,7 @@ package com.lanyan.chat.data.remote
 import android.util.Base64
 import com.lanyan.chat.data.model.ApiSettings
 import com.lanyan.chat.data.model.PromptMessage
+import com.lanyan.chat.data.model.ReasoningParams
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
@@ -11,9 +12,11 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
@@ -61,7 +64,8 @@ class OpenAiClient(
             maxTokens = settings.maxTokens,
             stream = true,
         )
-        val call = client.newCall(newRequest(settings, requestBody))
+        val reasoning = settings.reasoningPlan()
+        val call = client.newCall(newRequest(settings, requestBody, reasoning))
         coroutineContext.job.invokeOnCompletion { call.cancel() }
         call.execute().use { response ->
             if (!response.isSuccessful) throw apiError(response.code, response.body?.string())
@@ -112,7 +116,8 @@ class OpenAiClient(
             maxTokens = maxTokens,
             stream = false,
         )
-        val call = client.newCall(newRequest(settings, requestBody))
+        val reasoning = settings.reasoningPlan()
+        val call = client.newCall(newRequest(settings, requestBody, reasoning))
         coroutineContext.job.invokeOnCompletion { call.cancel() }
         call.execute().use { response ->
             if (!response.isSuccessful) throw apiError(response.code, response.body?.string())
@@ -127,17 +132,59 @@ class OpenAiClient(
         }
     }
 
-    private fun newRequest(settings: ApiSettings, body: ChatRequest): Request {
+    private fun newRequest(
+        settings: ApiSettings,
+        body: ChatRequest,
+        reasoning: ReasoningParams.Plan = ReasoningParams.Plan.None,
+    ): Request {
         require(settings.model.isNotBlank()) { "请先填写模型名称" }
+        val payload = json.encodeToJsonElement(ChatRequest.serializer(), body)
+        val withReasoning = injectReasoning(payload, reasoning)
         val builder = Request.Builder()
             .url(ApiEndpoint.chatCompletions(settings.baseUrl))
             .header("Accept", "text/event-stream, application/json")
             .header("Content-Type", "application/json")
-            .post(json.encodeToString(ChatRequest.serializer(), body).toRequestBody(JSON_MEDIA_TYPE))
+            .post(json.encodeToString(JsonElement.serializer(), withReasoning).toRequestBody(JSON_MEDIA_TYPE))
         if (settings.apiKey.isNotBlank()) {
             builder.header("Authorization", "Bearer ${settings.apiKey.trim()}")
         }
         return builder.build()
+    }
+
+    /**
+     * 把思考强度参数并入请求体。
+     *
+     * 用 JsonObject 改写而不是往 ChatRequest 里加字段，原因是各家的字段结构差异太大
+     * （`thinking` 是嵌套对象、`thinkingConfig` 也是），塞进一个 @Serializable DTO
+     * 会让主请求模型被无关分支污染。
+     */
+    private fun injectReasoning(
+        payload: JsonElement,
+        plan: ReasoningParams.Plan,
+    ): JsonElement {
+        if (plan == ReasoningParams.Plan.None) return payload
+        val obj = payload as? JsonObject ?: return payload
+        return when (plan) {
+            ReasoningParams.Plan.None -> payload
+            is ReasoningParams.Plan.Effort -> JsonObject(
+                obj + (ReasoningParams.FIELD_EFFORT to JsonPrimitive(plan.value)),
+            )
+            is ReasoningParams.Plan.ThinkingBudget -> JsonObject(
+                obj + (
+                    ReasoningParams.FIELD_THINKING to buildJsonObject {
+                        put("type", "enabled")
+                        put("budget_tokens", plan.budgetTokens)
+                    }
+                    ),
+            )
+            is ReasoningParams.Plan.GeminiBudget -> JsonObject(
+                obj + (
+                    ReasoningParams.FIELD_THINKING_CONFIG to buildJsonObject {
+                        put("thinkingBudget", plan.budgetTokens)
+                    }
+                    ),
+            )
+        }
     }
 
     private fun apiError(code: Int, rawBody: String?): IOException {

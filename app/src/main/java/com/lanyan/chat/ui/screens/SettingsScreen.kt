@@ -4,6 +4,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -27,10 +29,14 @@ import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -39,6 +45,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
@@ -62,10 +69,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.lanyan.chat.data.local.ConversationEntity
 import com.lanyan.chat.data.model.ApiSettings
 import com.lanyan.chat.data.model.ModelProfile
+import com.lanyan.chat.data.model.ReasoningEffort
+import com.lanyan.chat.data.model.ReasoningParams
+import com.lanyan.chat.data.model.ReasoningStyle
 import com.lanyan.chat.data.model.ThemeMode
 import com.lanyan.chat.ui.MainUiState
 import com.lanyan.chat.ui.components.AvatarCropDialog
@@ -86,6 +98,8 @@ fun SettingsScreen(
     onRemoveBackground: () -> Unit,
     onThemeChange: (ThemeMode) -> Unit,
     onGroupModeChange: (Boolean) -> Unit,
+    onExportConversation: (String) -> Unit,
+    onImportChat: (android.net.Uri) -> Unit,
     onDismissNotice: () -> Unit,
 ) {
     val loadedSettings = state.settings
@@ -119,11 +133,36 @@ fun SettingsScreen(
         if (stored.isNotEmpty()) syncedFromStore = true
     }
     var pendingCrop by remember { mutableStateOf<Pair<android.net.Uri, Boolean>?>(null) }
+    var showExportPicker by remember { mutableStateOf(false) }
+    var pendingExportId by remember { mutableStateOf<String?>(null) }
+    val importPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) onImportChat(uri)
+    }
     val backgroundPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) onImportBackground(uri)
     }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    // Android 9 及以下写公共下载目录需要存储权限；10+ 走 MediaStore 不需要。
+    val storagePermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        val id = pendingExportId
+        pendingExportId = null
+        if (granted && id != null) {
+            onExportConversation(id)
+        } else if (!granted) {
+            scope.launch { snackbarHostState.showSnackbar("没有存储权限，无法写入下载目录") }
+        }
+    }
+    fun startExport(id: String) {
+        if (android.os.Build.VERSION.SDK_INT <= android.os.Build.VERSION_CODES.P) {
+            pendingExportId = id
+            storagePermission.launch(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        } else {
+            onExportConversation(id)
+        }
+    }
     LaunchedEffect(state.notice) {
         state.notice?.let {
             snackbarHostState.showSnackbar(it)
@@ -284,6 +323,18 @@ fun SettingsScreen(
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                         )
+                        Spacer(Modifier.height(12.dp))
+                        ReasoningEffortRow(
+                            profile = profile,
+                            onChange = { effort, style ->
+                                form = form.copy(
+                                    profiles = form.profiles.replaceAt(
+                                        index,
+                                        profile.copy(reasoningEffort = effort, reasoningStyle = style),
+                                    ),
+                                )
+                            },
+                        )
                         if (form.profiles.size > 1) {
                             TextButton(
                                 onClick = {
@@ -397,6 +448,28 @@ fun SettingsScreen(
                     )
                 }
 
+                SettingsSection(
+                    title = "聊天记录",
+                    description = "把单个对话连同图片、附件打包成一个 zip 存到系统下载目录；也可以从 zip 导入，导入的对话会作为新会话出现，不会覆盖原有记录。",
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = { showExportPicker = true },
+                            enabled = !state.archiving && state.conversations.isNotEmpty(),
+                            modifier = Modifier.weight(1f),
+                        ) { Text("导出对话") }
+                        OutlinedButton(
+                            onClick = { importPicker.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
+                            enabled = !state.archiving,
+                            modifier = Modifier.weight(1f),
+                        ) { Text("导入聊天记录") }
+                    }
+                    if (state.archiving) {
+                        Spacer(Modifier.height(10.dp))
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                }
+
                 fun cleanedProfiles(): List<ModelProfile>? {
                     val cleaned = form.profiles
                         .map {
@@ -465,6 +538,76 @@ fun SettingsScreen(
             },
         )
     }
+
+    if (showExportPicker) {
+        ExportConversationDialog(
+            conversations = state.conversations,
+            onDismiss = { showExportPicker = false },
+            onPick = { id ->
+                showExportPicker = false
+                startExport(id)
+            },
+        )
+    }
+}
+
+@Composable
+private fun ExportConversationDialog(
+    conversations: List<ConversationEntity>,
+    onDismiss: () -> Unit,
+    onPick: (String) -> Unit,
+) {
+    var selectedId by remember { mutableStateOf<String?>(conversations.firstOrNull()?.id) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("选择要导出的对话") },
+        text = {
+            if (conversations.isEmpty()) {
+                Text("还没有对话可以导出")
+            } else {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    conversations.forEach { conversation ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { selectedId = conversation.id }
+                                .padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(
+                                selected = selectedId == conversation.id,
+                                onClick = { selectedId = conversation.id },
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    conversation.title,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    if (conversation.isGroup) "群组对话" else "单聊",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = selectedId != null,
+                onClick = { selectedId?.let(onPick) },
+            ) { Text("导出") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+    )
 }
 
 @Composable
@@ -522,3 +665,89 @@ private fun SettingSwitch(
 
 private fun List<ModelProfile>.replaceAt(index: Int, value: ModelProfile): List<ModelProfile> =
     toMutableList().also { it[index] = value }
+
+/**
+ * 思考强度选择。
+ *
+ * 只有支持推理的模型才认这个参数，所以同时提供「发送方式」下拉：
+ * 自动识别失败时用户可以手动指定，或直接关掉。
+ * 界面会实时提示当前配置到底会不会真的发送，避免「设了但没生效」的困惑。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ReasoningEffortRow(
+    profile: ModelProfile,
+    onChange: (ReasoningEffort, ReasoningStyle) -> Unit,
+) {
+    var styleExpanded by remember { mutableStateOf(false) }
+    val willSend = ReasoningParams.willSend(
+        modelName = profile.modelName,
+        effort = profile.reasoningEffort,
+        style = profile.reasoningStyle,
+    )
+
+    Column {
+        Text(
+            "思考强度",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ReasoningEffort.entries.forEach { effort ->
+                FilterChip(
+                    selected = profile.reasoningEffort == effort,
+                    onClick = { onChange(effort, profile.reasoningStyle) },
+                    label = { Text(effort.label) },
+                )
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        ExposedDropdownMenuBox(
+            expanded = styleExpanded,
+            onExpandedChange = { styleExpanded = it },
+        ) {
+            OutlinedTextField(
+                value = profile.reasoningStyle.label,
+                onValueChange = {},
+                readOnly = true,
+                label = { Text("参数格式") },
+                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(styleExpanded) },
+                modifier = Modifier.menuAnchor().fillMaxWidth(),
+            )
+            ExposedDropdownMenu(
+                expanded = styleExpanded,
+                onDismissRequest = { styleExpanded = false },
+            ) {
+                ReasoningStyle.entries.forEach { style ->
+                    DropdownMenuItem(
+                        text = {
+                            Column {
+                                Text(style.label)
+                                Text(
+                                    style.hint,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        },
+                        onClick = {
+                            onChange(profile.reasoningEffort, style)
+                            styleExpanded = false
+                        },
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            when {
+                profile.reasoningEffort == ReasoningEffort.DEFAULT -> "「默认」不发送任何参数，由服务端自行决定"
+                willSend -> "将以「${profile.reasoningStyle.label}」方式发送 ${profile.reasoningEffort.label} 强度"
+                else -> "当前模型认不出推理参数，已自动跳过；如需强制发送请在上方指定格式"
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = if (willSend) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}

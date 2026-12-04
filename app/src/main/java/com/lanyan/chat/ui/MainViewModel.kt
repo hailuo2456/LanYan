@@ -52,6 +52,7 @@ data class MainUiState(
     val draftModelProfileId: String? = null,
     val memoryOverride: Boolean? = null,
     val notice: String? = null,
+    val archiving: Boolean = false,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -109,9 +110,13 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
-    fun sendMessage(rawText: String, imageUris: List<Uri> = emptyList()) {
+    fun sendMessage(
+        rawText: String,
+        imageUris: List<Uri> = emptyList(),
+        attachmentUris: List<Uri> = emptyList(),
+    ) {
         val text = rawText.trim()
-        if ((text.isBlank() && imageUris.isEmpty()) || _uiState.value.sending) return
+        if ((text.isBlank() && imageUris.isEmpty() && attachmentUris.isEmpty()) || _uiState.value.sending) return
         val settings = _uiState.value.settings
         val configured = settings.resolveProfile()
             ?.let { it.baseUrl.isNotBlank() && it.modelName.isNotBlank() }
@@ -129,8 +134,15 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 val importedImages = imageUris
                     .take(MAX_IMAGES_PER_MESSAGE)
                     .mapNotNull { uri -> runCatching { container.chatImageStorage.importImage(uri) }.getOrNull() }
-                if (text.isBlank() && importedImages.isEmpty()) {
-                    showNotice("图片读取失败，请重新选择")
+                val importedAttachments = attachmentUris
+                    .take(MAX_ATTACHMENTS_PER_MESSAGE)
+                    .mapNotNull { uri ->
+                        runCatching { container.attachmentStorage.import(uri) }
+                            .onFailure { showNotice(it.message ?: "附件读取失败") }
+                            .getOrNull()
+                    }
+                if (text.isBlank() && importedImages.isEmpty() && importedAttachments.isEmpty()) {
+                    showNotice("图片与文件读取失败，请重新选择")
                     return@launch
                 }
                 val conversation = currentConversationId.value
@@ -161,7 +173,12 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                         }
                     }
                 container.chatRepository.saveMessage(
-                    ChatRepository.userMessage(conversation.id, text, importedImages),
+                    ChatRepository.userMessage(
+                        conversationId = conversation.id,
+                        content = text,
+                        imagePaths = importedImages,
+                        attachmentPaths = importedAttachments.map { it.path },
+                    ),
                 )
                 container.chatRepository.touchConversation(conversation.id)
                 val refreshedConversation = container.chatRepository.getConversation(conversation.id) ?: conversation
@@ -467,10 +484,14 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
             val images = container.chatRepository.currentMessages(conversation.id)
                 .flatMap { it.imagePaths.split('\n') }
                 .filter { it.isNotBlank() }
+            val attachments = container.chatRepository.currentMessages(conversation.id)
+                .flatMap { it.attachmentPaths.split('\n') }
+                .filter { it.isNotBlank() }
             container.chatRepository.deleteConversation(conversation)
             container.avatarStorage.removeStoredAvatar(conversation.aiAvatarPath)
             container.avatarStorage.removeStoredAvatar(conversation.userAvatarPath)
             images.forEach { container.chatImageStorage.remove(it) }
+            attachments.forEach { container.attachmentStorage.remove(it) }
             if (currentConversationId.value == conversation.id) newConversation()
         }
     }
@@ -813,6 +834,38 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
 
     fun dismissNotice() = _uiState.update { it.copy(notice = null) }
 
+    /** 导出单个对话为 zip，落在系统下载目录。 */
+    fun exportConversation(conversationId: String) {
+        if (_uiState.value.archiving) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(archiving = true) }
+            try {
+                val location = container.chatExportService.exportConversation(conversationId)
+                showNotice("已导出到 $location")
+            } catch (error: Exception) {
+                showNotice(error.message ?: "导出失败")
+            } finally {
+                _uiState.update { it.copy(archiving = false) }
+            }
+        }
+    }
+
+    /** 导入聊天记录归档，作为新对话插入，不会覆盖已有数据。 */
+    fun importChatArchive(uri: Uri) {
+        if (_uiState.value.archiving) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(archiving = true) }
+            try {
+                val result = container.chatImportService.importArchive(uri)
+                showNotice("已导入「${result.title}」，共 ${result.messageCount} 条消息")
+                selectConversation(result.conversationId)
+            } catch (error: Exception) {
+                showNotice(error.message ?: "导入失败")
+            } finally {
+                _uiState.update { it.copy(archiving = false) }
+            }
+        }
+    }
     fun onIntroFinished() = _uiState.update { it.copy(showIntro = false) }
 
     private fun showNotice(message: String) = _uiState.update { it.copy(notice = message) }
@@ -820,6 +873,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     private companion object {
         const val SUGGESTION_TTL_MS = 24 * 60 * 60 * 1000L
         const val MAX_IMAGES_PER_MESSAGE = 3
+        const val MAX_ATTACHMENTS_PER_MESSAGE = 3
     }
 
     class Factory(private val container: AppContainer) : ViewModelProvider.Factory {

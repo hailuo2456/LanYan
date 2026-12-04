@@ -2,6 +2,9 @@ package com.lanyan.chat
 
 import android.app.Application
 import androidx.room.Room
+import com.lanyan.chat.data.archive.ChatExportService
+import com.lanyan.chat.data.archive.ChatImportService
+import com.lanyan.chat.data.local.AttachmentStorage
 import com.lanyan.chat.data.local.AvatarStorage
 import com.lanyan.chat.data.local.BackgroundStorage
 import com.lanyan.chat.data.local.ChatImageStorage
@@ -10,6 +13,7 @@ import com.lanyan.chat.data.local.SettingsStore
 import com.lanyan.chat.data.remote.OpenAiClient
 import com.lanyan.chat.data.repository.ChatRepository
 import com.lanyan.chat.data.repository.MemoryRepository
+import com.lanyan.chat.domain.AttachmentReader
 import com.lanyan.chat.domain.MemoryConsolidator
 import com.lanyan.chat.domain.MemoryEngine
 import com.lanyan.chat.domain.SuggestionEngine
@@ -25,6 +29,7 @@ class LanYanApplication : Application() {
 }
 
 class AppContainer(context: android.content.Context) {
+    private val appContext = context.applicationContext
     private val database = Room.databaseBuilder(
         context,
         LanYanDatabase::class.java,
@@ -34,16 +39,20 @@ class AppContainer(context: android.content.Context) {
         LanYanDatabase.MIGRATION_2_3,
         LanYanDatabase.MIGRATION_3_4,
         LanYanDatabase.MIGRATION_4_5,
+        LanYanDatabase.MIGRATION_5_6,
     ).build()
 
     val settingsStore = SettingsStore(context)
     val avatarStorage = AvatarStorage(context)
     val backgroundStorage = BackgroundStorage(context)
     val chatImageStorage = ChatImageStorage(context)
+    val attachmentStorage = AttachmentStorage(context)
     val chatRepository = ChatRepository(database.conversationDao(), database.messageDao())
     val memoryRepository = MemoryRepository(database.memoryDao())
     val modelGateway = OpenAiClient()
-    val memoryEngine = MemoryEngine(memoryRepository)
+    val memoryEngine = MemoryEngine(memoryRepository, AttachmentReader())
     val memoryConsolidator = MemoryConsolidator(memoryRepository, chatRepository, modelGateway)
     val suggestionEngine = SuggestionEngine(modelGateway)
+    val chatExportService = ChatExportService(appContext, database, "1.6.4")
+    val chatImportService = ChatImportService(appContext, database)
 }

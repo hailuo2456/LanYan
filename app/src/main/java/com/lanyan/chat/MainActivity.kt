@@ -62,8 +62,7 @@ class MainActivity : ComponentActivity() {
                         composable("chat") {
                             ChatScreen(
                                 state = state,
-                                onSend = mainViewModel::sendMessage,
-                                onStop = mainViewModel::stopGeneration,
+                                onSend = mainViewModel::sendMessage,                                onStop = mainViewModel::stopGeneration,
                                 onNewChat = mainViewModel::newConversation,
                                 onSelectConversation = mainViewModel::selectConversation,
                                 onRenameConversation = mainViewModel::renameConversation,
@@ -93,6 +92,8 @@ class MainActivity : ComponentActivity() {
                                 onTest = mainViewModel::testConnection,
                                         onThemeChange = mainViewModel::setThemeMode,
                                         onGroupModeChange = mainViewModel::setGroupMode,
+                                        onExportConversation = mainViewModel::exportConversation,
+                                        onImportChat = mainViewModel::importChatArchive,
                                         onSaveAvatar = mainViewModel::saveCroppedAvatar,
                                         onRemoveAvatar = mainViewModel::removeAvatar,
                                         onImportBackground = mainViewModel::importBackground,

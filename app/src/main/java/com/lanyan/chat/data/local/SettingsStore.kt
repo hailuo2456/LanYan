@@ -13,6 +13,8 @@ import androidx.security.crypto.MasterKey
 import com.lanyan.chat.data.model.ApiSettings
 import com.lanyan.chat.data.model.AvatarSettings
 import com.lanyan.chat.data.model.ModelProfile
+import com.lanyan.chat.data.model.ReasoningEffort
+import com.lanyan.chat.data.model.ReasoningStyle
 import com.lanyan.chat.data.model.ThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -28,6 +30,9 @@ private data class StoredModelProfile(
     val slot: Int,
     val baseUrl: String,
     val modelName: String,
+    /** 旧版本没有这两个字段，缺省即可兼容，不需要迁移。 */
+    val reasoningEffort: String? = null,
+    val reasoningStyle: String? = null,
 )
 
 private val settingsJson = Json { ignoreUnknownKeys = true }
@@ -65,6 +70,12 @@ class SettingsStore(private val context: Context) {
                 baseUrl = stored.baseUrl,
                 apiKey = securePreferences.getString(profileKey(stored.id), "").orEmpty(),
                 modelName = stored.modelName,
+                reasoningEffort = stored.reasoningEffort
+                    ?.let { raw -> ReasoningEffort.entries.firstOrNull { it.name == raw } }
+                    ?: ReasoningEffort.DEFAULT,
+                reasoningStyle = stored.reasoningStyle
+                    ?.let { raw -> ReasoningStyle.entries.firstOrNull { it.name == raw } }
+                    ?: ReasoningStyle.AUTO,
             )
         }
         ApiSettings(
@@ -132,7 +143,14 @@ class SettingsStore(private val context: Context) {
             values[Keys.MODEL_PROFILES] = settingsJson.encodeToString(
                 ListSerializer(StoredModelProfile.serializer()),
                 settings.profiles.map {
-                    StoredModelProfile(it.id, it.slot, it.baseUrl.trim(), it.modelName.trim())
+                    StoredModelProfile(
+                        id = it.id,
+                        slot = it.slot,
+                        baseUrl = it.baseUrl.trim(),
+                        modelName = it.modelName.trim(),
+                        reasoningEffort = it.reasoningEffort.name,
+                        reasoningStyle = it.reasoningStyle.name,
+                    )
                 },
             )
             val active = settings.activeProfileId ?: settings.profiles.firstOrNull()?.id
