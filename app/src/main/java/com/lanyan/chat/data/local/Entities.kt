@@ -50,6 +50,8 @@ data class MessageEntity(
     val usedMemoryIds: String = "",
     val usedSummary: Boolean = false,
     @ColumnInfo(defaultValue = "''") val imagePaths: String = "",
+    /** 附件本地路径，换行分隔；文本类附件的内容在发送时注入 prompt。 */
+    @ColumnInfo(defaultValue = "''") val attachmentPaths: String = "",
     val senderConversationId: String? = null,
     val senderName: String? = null,
 )

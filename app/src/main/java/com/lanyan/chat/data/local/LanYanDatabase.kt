@@ -7,7 +7,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [ConversationEntity::class, MessageEntity::class, MemoryEntity::class],
-    version = 5,
+    version = 6,
     exportSchema = true,
 )
 abstract class LanYanDatabase : RoomDatabase() {
@@ -43,6 +43,12 @@ abstract class LanYanDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE conversations ADD COLUMN modelProfileId TEXT")
                 db.execSQL("ALTER TABLE messages ADD COLUMN senderConversationId TEXT")
                 db.execSQL("ALTER TABLE messages ADD COLUMN senderName TEXT")
+            }
+        }
+
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE messages ADD COLUMN attachmentPaths TEXT NOT NULL DEFAULT ''")
             }
         }
     }

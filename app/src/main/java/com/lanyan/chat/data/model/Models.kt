@@ -32,6 +32,20 @@ data class ApiSettings(
             model = profile.modelName.ifBlank { model },
         )
     }
+
+    /**
+     * 当前生效模型应当发送的思考强度参数。
+     *
+     * 强度与风格都挂在 [ModelProfile] 上，但请求时只有 baseUrl/apiKey/model
+     * 会被 withProfile 覆盖，因此这里要按 modelProfileId 反查一次。
+     */
+    fun reasoningPlan(): ReasoningParams.Plan {
+        val profile = resolveProfile()
+        val modelName = profile?.modelName?.ifBlank { model } ?: model
+        val effort = profile?.reasoningEffort ?: ReasoningEffort.DEFAULT
+        val style = profile?.reasoningStyle ?: ReasoningStyle.AUTO
+        return ReasoningParams.plan(modelName, effort, style)
+    }
 }
 
 data class ModelProfile(
@@ -40,6 +54,10 @@ data class ModelProfile(
     val baseUrl: String = "",
     val apiKey: String = "",
     val modelName: String = "",
+    /** 思考强度（仅对支持推理的模型生效）。 */
+    val reasoningEffort: ReasoningEffort = ReasoningEffort.DEFAULT,
+    /** 思考强度用哪种方式传给服务端；选错会被服务端拒绝，因此由用户显式指定。 */
+    val reasoningStyle: ReasoningStyle = ReasoningStyle.AUTO,
 ) {
     val label: String
         get() = MODEL_SLOT_LABELS.getOrElse(slot - 1) { "模型$slot" }
@@ -48,6 +66,37 @@ data class ModelProfile(
         val MODEL_SLOT_LABELS = listOf("模型一", "模型二", "模型三", "模型四")
         const val MAX_PROFILES = 4
     }
+}
+
+/**
+ * 思考强度。
+ *
+ * 各家实现差异很大，这里只做语义统一，真正的取值由 [ReasoningStyle] 决定：
+ * - OpenAI GPT-5 系列：`reasoning_effort` → low / medium / high
+ * - Anthropic：`thinking.budget_tokens` → 1k / 4k / 16k
+ * - Gemini：`thinkingConfig.thinkingBudget` → 0 / 大数值
+ * - DeepSeek 推理模型：靠模型名区分，无独立参数
+ * - 其他兼容实现：可能用 `reasoning_effort`，也可能完全不支持
+ */
+enum class ReasoningEffort(val label: String) {
+    DEFAULT("默认"),
+    LOW("低"),
+    MEDIUM("中"),
+    HIGH("高"),
+}
+
+/**
+ * 思考强度的传输方式。
+ *
+ * AUTO 只在模型名能明确判断时启用（如 gpt-5、o3、claude-3-7-sonnet），
+ * 其余情况一律不发送参数 —— 宁可少一个开关，也不要让用户看到 400 报错。
+ */
+enum class ReasoningStyle(val label: String, val hint: String) {
+    AUTO("自动识别", "根据模型名猜测，认不出就不发送"),
+    OPENAI("reasoning_effort", "OpenAI 风格：low / medium / high"),
+    ANTHROPIC("thinking 预算", "Claude 风格：按 token 预算"),
+    GEMINI("thinkingBudget", "Gemini 风格：按 token 预算"),
+    NONE("不发送", "模型不支持时选这个"),
 }
 
 enum class ThemeMode(val label: String) {
@@ -79,6 +128,8 @@ data class PromptMessage(
     val role: MessageRole,
     val content: String,
     val images: List<String> = emptyList(),
+    /** 附件在本轮已展开成文本，附在 content 后面；此字段用于标记来源文件名。 */
+    val attachmentNames: List<String> = emptyList(),
 )
 
 data class MemoryContext(

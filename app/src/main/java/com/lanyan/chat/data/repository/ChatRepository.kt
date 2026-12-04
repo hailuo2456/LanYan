@@ -89,13 +89,18 @@ class ChatRepository(
     suspend fun clearSummary(id: String) = conversationDao.clearSummary(id)
 
     companion object {
-        fun userMessage(conversationId: String, content: String, imagePaths: List<String> = emptyList()) =
-            MessageEntity(
-                conversationId = conversationId,
-                role = MessageRole.USER,
-                content = content,
-                imagePaths = imagePaths.joinToString("\n"),
-            )
+        fun userMessage(
+            conversationId: String,
+            content: String,
+            imagePaths: List<String> = emptyList(),
+            attachmentPaths: List<String> = emptyList(),
+        ) = MessageEntity(
+            conversationId = conversationId,
+            role = MessageRole.USER,
+            content = content,
+            imagePaths = imagePaths.joinToString("\n"),
+            attachmentPaths = attachmentPaths.joinToString("\n"),
+        )
 
         fun pendingAssistant(conversationId: String) = MessageEntity(
             conversationId = conversationId,
