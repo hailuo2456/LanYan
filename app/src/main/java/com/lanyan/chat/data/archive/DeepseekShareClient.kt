@@ -89,16 +89,24 @@ class DeepseekShareClient(
 
         val conversationId = UUID.randomUUID().toString()
         val now = System.currentTimeMillis()
-        // 时间戳缺失时按顺序递增，保证消息排序稳定
-        var fallbackTs = now
+
+        // 时间戳必须按「数组顺序」重新生成，不能直接用 inserted_at。
+        //
+        // 实测线上数据里 inserted_at 记录的是消息**开始生成**的时刻：
+        // 助手消息比触发它的用户消息还早 8~12 毫秒。
+        // 若原样保存，澜言按 createdAt 排序渲染会得到
+        // ASSISTANT → USER → ASSISTANT → USER 的交错乱序。
+        //
+        // 因此以数组下标为基础生成单调递增的时间戳，
+        // 同时尽量保留整体时间跨度（用首条的真实时间作为起点）。
+        val baseTs = chat.messages.firstOrNull()?.createdAtMillis?.takeIf { it > 0 } ?: now
         val messages = chat.messages.mapIndexed { index, message ->
-            val ts = message.createdAtMillis.takeIf { it > 0 } ?: (fallbackTs + index)
             MessageEntity(
                 id = "$conversationId-m$index",
                 conversationId = conversationId,
                 role = message.role,
                 content = message.text,
-                createdAt = ts,
+                createdAt = baseTs + index,
                 status = com.lanyan.chat.data.model.DeliveryStatus.COMPLETE,
             )
         }

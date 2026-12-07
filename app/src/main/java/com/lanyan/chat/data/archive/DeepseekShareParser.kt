@@ -132,11 +132,24 @@ object DeepseekShareParser {
     /**
      * 挑选主链。
      *
-     * 同一轮可能因「重新生成」产生多个分支，全导进来顺序会错乱。
-     * 从最后一条沿 parent_id 回溯到根，得到一条完整链路；
-     * 若回溯不完整（父节点缺失），退回按原顺序。
+     * 线上数据的 messages 数组本身已按时间顺序排列（message_id 递增），
+     * parent_id 指向父消息，构成一条链。只有在用户点过「重新生成」时，
+     * 同一 parent 才会有多个子节点，此时需要挑一条。
+     *
+     * 策略：
+     * 1. 数组顺序没有分支（每个 parent 至多一个子节点）→ 直接按数组顺序，最稳
+     * 2. 存在分支 → 从最后一条沿 parent_id 回溯，得到实际生效的链路
+     * 3. 回溯失败（父节点缺失）→ 退回数组顺序
      */
     private fun pickMainChain(nodes: List<SharedNode>): List<SharedNode> {
+        if (nodes.size <= 1) return nodes
+
+        // 统计每个 parent 下的子节点数量
+        val childrenOf = nodes.filter { it.parentId.isNotBlank() }.groupBy { it.parentId }
+        val hasBranch = childrenOf.values.any { it.size > 1 }
+        if (!hasBranch) return nodes
+
+        // 有分支：从最后一条回溯到根
         val byId = nodes.associateBy { it.messageId }
         var cursor: SharedNode? = nodes.lastOrNull()
         val chain = mutableListOf<SharedNode>()
@@ -146,7 +159,7 @@ object DeepseekShareParser {
             val parentId = cursor.parentId
             cursor = if (parentId.isBlank()) null else byId[parentId]
         }
-        // 回溯到底但仍有 parentId，说明链路不完整
+        // 回溯没有走到根（父节点缺失）说明数据不完整，按数组顺序更安全
         if (chain.last().parentId.isNotBlank()) return nodes
         return chain.reversed()
     }

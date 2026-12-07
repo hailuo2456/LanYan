@@ -56,4 +56,49 @@ class DeepseekRealShareTest {
             chat.messages.all { it.createdAtMillis > 1_600_000_000_000L },
         )
     }
+
+    /**
+     * 回归测试：线上数据的 inserted_at 是「开始生成」时刻，
+     * 助手消息比触发它的用户消息早 8~12 毫秒。
+     *
+     * 如果直接拿它当 createdAt 落库，澜言按 createdAt 排序渲染会得到
+     * ASSISTANT → USER → ASSISTANT → USER 的交错乱序 —— 这正是用户
+     * 反馈的「解析的对话有点错乱」。
+     *
+     * 这里断言解析器输出的顺序是消息数组的原始顺序（U/A 交替），
+     * 并确认时间戳确实不单调，证明不能用时间排序。
+     */
+    @Test
+    fun `timestamp does not reflect chronological order in real data`() {
+        val chat = DeepseekShareParser.parse(REAL_SHARE_JSON)
+        val stamps = chat.messages.map { it.createdAtMillis }
+
+        // 相邻两条之间，助手消息的时间戳小于前一条用户消息
+        var inversions = 0
+        for (index in 1 until stamps.size) {
+            if (stamps[index] < stamps[index - 1]) inversions++
+        }
+        assertTrue(
+            "线上数据应存在时间戳倒挂（这正是不能按时间排序的原因），实际 $inversions 处",
+            inversions > 0,
+        )
+
+        // 解析器输出必须保持数组原始顺序：用户与助手交替
+        chat.messages.forEachIndexed { index, message ->
+            val expected = if (index % 2 == 0) MessageRole.USER else MessageRole.ASSISTANT
+            assertEquals("第 $index 条顺序错了", expected, message.role)
+        }
+    }
+
+    @Test
+    fun `parsed order matches raw array order`() {
+        val chat = DeepseekShareParser.parse(REAL_SHARE_JSON)
+        assertEquals("深圳秋景有哪些", chat.messages[0].text)
+        assertTrue("第一条应是用户提问", chat.messages[0].role == MessageRole.USER)
+        assertTrue(
+            "第二条应是助手回复",
+            chat.messages[1].role == MessageRole.ASSISTANT,
+        )
+        assertTrue(chat.messages[1].text.contains("深圳的秋天"))
+    }
 }
