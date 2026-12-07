@@ -17,6 +17,7 @@ import com.lanyan.chat.data.model.MessageRole
 import com.lanyan.chat.data.model.PromptMessage
 import com.lanyan.chat.data.model.ThemeMode
 import com.lanyan.chat.data.repository.ChatRepository
+import com.lanyan.chat.data.update.UpdateChecker
 import com.lanyan.chat.domain.SuggestionEngine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -53,6 +54,8 @@ data class MainUiState(
     val memoryOverride: Boolean? = null,
     val notice: String? = null,
     val archiving: Boolean = false,
+    val checkingUpdate: Boolean = false,
+    val updateInfo: UpdateChecker.UpdateResult? = null,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -90,6 +93,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 // 每次启动应用刷新一次首页开场问题
                 if (!launchSuggestionRefreshDone) {
                     launchSuggestionRefreshDone = true
+                    if (!settings.suggestionsEnabled) return@collect
                     val configured = settings.resolveProfile()
                         ?.let { it.baseUrl.isNotBlank() && it.modelName.isNotBlank() }
                         ?: (settings.baseUrl.isNotBlank() && settings.model.isNotBlank())
@@ -379,6 +383,8 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
 
     fun ensureSuggestions() {
         if (suggestionsJob?.isActive == true) return
+        // 用户关掉推荐后不必再浪费 Token 生成
+        if (!_uiState.value.settings.suggestionsEnabled) return
         viewModelScope.launch {
             val settings = _uiState.value.settings
             val configured = settings.resolveProfile()
@@ -574,6 +580,31 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
 
     fun setGroupMode(enabled: Boolean) {
         viewModelScope.launch { container.settingsStore.setGroupMode(enabled) }
+    }
+
+    /** 首页推荐问题开关。关闭后不再生成，也不显示「换一批」。 */
+    fun setSuggestionsEnabled(enabled: Boolean) {
+        viewModelScope.launch { container.settingsStore.setSuggestionsEnabled(enabled) }
+    }
+
+    /** 检查 GitHub 上是否有新版本。 */
+    fun checkForUpdate() {
+        if (_uiState.value.checkingUpdate) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(checkingUpdate = true) }
+            try {
+                val result = container.updateChecker.check()
+                _uiState.update { it.copy(updateInfo = result) }
+                showNotice(
+                    if (result.hasUpdate) "发现新版本 v${result.latestVersion}"
+                    else "已是最新版本（v${result.latestVersion}）",
+                )
+            } catch (error: Exception) {
+                showNotice(error.message ?: "检查更新失败")
+            } finally {
+                _uiState.update { it.copy(checkingUpdate = false) }
+            }
+        }
     }
 
     /** 用已有对话的智能体创建一个群组会话。 */
@@ -861,6 +892,23 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 selectConversation(result.conversationId)
             } catch (error: Exception) {
                 showNotice(error.message ?: "导入失败")
+            } finally {
+                _uiState.update { it.copy(archiving = false) }
+            }
+        }
+    }
+
+    /** 从 DeepSeek 分享链接导入对话。 */
+    fun importDeepseekShare(link: String) {
+        if (_uiState.value.archiving) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(archiving = true) }
+            try {
+                val result = container.deepseekShareClient.import(link)
+                showNotice("已从 DeepSeek 导入「${result.title}」，共 ${result.messageCount} 条消息")
+                selectConversation(result.conversationId)
+            } catch (error: Exception) {
+                showNotice(error.message ?: "解析分享链接失败")
             } finally {
                 _uiState.update { it.copy(archiving = false) }
             }

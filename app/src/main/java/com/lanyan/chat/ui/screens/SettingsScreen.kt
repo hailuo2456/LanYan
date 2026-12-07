@@ -27,12 +27,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
@@ -72,6 +75,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.lanyan.chat.data.archive.DeepseekShareParser
 import com.lanyan.chat.data.local.ConversationEntity
 import com.lanyan.chat.data.model.ApiSettings
 import com.lanyan.chat.data.model.ModelProfile
@@ -100,6 +104,9 @@ fun SettingsScreen(
     onGroupModeChange: (Boolean) -> Unit,
     onExportConversation: (String) -> Unit,
     onImportChat: (android.net.Uri) -> Unit,
+    onImportDeepseekShare: (String) -> Unit,
+    onSuggestionsChange: (Boolean) -> Unit,
+    onCheckUpdate: () -> Unit,
     onDismissNotice: () -> Unit,
 ) {
     val loadedSettings = state.settings
@@ -134,6 +141,7 @@ fun SettingsScreen(
     }
     var pendingCrop by remember { mutableStateOf<Pair<android.net.Uri, Boolean>?>(null) }
     var showExportPicker by remember { mutableStateOf(false) }
+    var showDeepseekImport by remember { mutableStateOf(false) }
     var pendingExportId by remember { mutableStateOf<String?>(null) }
     val importPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) onImportChat(uri)
@@ -143,6 +151,12 @@ fun SettingsScreen(
     }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
+    // 更新下载交给系统浏览器：应用内静默安装需要额外权限且各厂商拦截策略不同
+    val openUrl: (String) -> Unit = { url ->
+        runCatching { uriHandler.openUri(url) }
+            .onFailure { scope.launch { snackbarHostState.showSnackbar("无法打开链接") } }
+    }
     // Android 9 及以下写公共下载目录需要存储权限；10+ 走 MediaStore 不需要。
     val storagePermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -464,9 +478,91 @@ fun SettingsScreen(
                             modifier = Modifier.weight(1f),
                         ) { Text("导入聊天记录") }
                     }
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = { showDeepseekImport = true },
+                        enabled = !state.archiving,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Rounded.Link, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("从 DeepSeek 分享链接导入")
+                    }
                     if (state.archiving) {
                         Spacer(Modifier.height(10.dp))
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                }
+
+                SettingsSection(
+                    title = "首页",
+                    description = "控制开启新对话时首页显示的内容。关闭推荐后不会再消耗 Token 生成开场问题。",
+                ) {
+                    SettingSwitch(
+                        title = "显示推荐提问",
+                        subtitle = "首页的三个 AI 推荐问题与「换一批」按钮",
+                        checked = form.suggestionsEnabled,
+                        onChange = {
+                            form = form.copy(suggestionsEnabled = it)
+                            onSuggestionsChange(it)
+                        },
+                    )
+                }
+
+                SettingsSection(
+                    title = "关于",
+                    description = "当前版本 v1.7.0 · 开源地址 github.com/hailuo2456/LanYan",
+                ) {
+                    OutlinedButton(
+                        onClick = onCheckUpdate,
+                        enabled = !state.checkingUpdate,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        if (state.checkingUpdate) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                            )
+                        } else {
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (state.checkingUpdate) "正在检查…" else "检查更新")
+                    }
+                    state.updateInfo?.let { info ->
+                        Spacer(Modifier.height(12.dp))
+                        if (info.hasUpdate) {
+                            Card(
+                                colors = CardDefaults.cardColors(
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                ),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(modifier = Modifier.padding(14.dp)) {
+                                    Text(
+                                        "发现新版本 v${info.latestVersion}",
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    if (info.releaseNotes.isNotBlank()) {
+                                        Spacer(Modifier.height(6.dp))
+                                        Text(
+                                            info.releaseNotes,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            maxLines = 8,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Spacer(Modifier.height(10.dp))
+                                    Button(onClick = { openUrl(info.downloadUrl) }) { Text("前往下载") }
+                                }
+                            }
+                        } else {
+                            Text(
+                                "已是最新版本（v${info.latestVersion}）",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
 
@@ -549,6 +645,66 @@ fun SettingsScreen(
             },
         )
     }
+
+    if (showDeepseekImport) {
+        DeepseekImportDialog(
+            onDismiss = { showDeepseekImport = false },
+            onConfirm = { link ->
+                showDeepseekImport = false
+                onImportDeepseekShare(link)
+            },
+        )
+    }
+}
+
+/**
+ * DeepSeek 分享链接导入。
+ *
+ * 粘贴完整链接或只填 share id 都能用；确认后拉取该分享的全部消息，
+ * 作为新对话写入本地。
+ */
+@Composable
+private fun DeepseekImportDialog(
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    var link by remember { mutableStateOf("") }
+    val valid = remember(link) { DeepseekShareParser.extractShareId(link) != null }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("从 DeepSeek 导入") },
+        text = {
+            Column {
+                Text(
+                    "把 DeepSeek 分享链接粘贴到这里，导入后会成为一个新的对话，原有记录不受影响。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = link,
+                    onValueChange = { link = it.trim() },
+                    label = { Text("分享链接") },
+                    placeholder = { Text("https://chat.deepseek.com/share/…") },
+                    singleLine = false,
+                    maxLines = 3,
+                    isError = link.isNotBlank() && !valid,
+                    supportingText = {
+                        if (link.isNotBlank() && !valid) {
+                            Text("链接格式不对，应形如 …/share/xxxxxxxx")
+                        } else {
+                            Text("也可以只填 share id")
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(link) }, enabled = valid) { Text("导入") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+    )
 }
 
 @Composable

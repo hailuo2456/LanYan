@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.room.Room
 import com.lanyan.chat.data.archive.ChatExportService
 import com.lanyan.chat.data.archive.ChatImportService
+import com.lanyan.chat.data.archive.DeepseekShareClient
 import com.lanyan.chat.data.local.AttachmentStorage
 import com.lanyan.chat.data.local.AvatarStorage
 import com.lanyan.chat.data.local.BackgroundStorage
@@ -13,6 +14,7 @@ import com.lanyan.chat.data.local.SettingsStore
 import com.lanyan.chat.data.remote.OpenAiClient
 import com.lanyan.chat.data.repository.ChatRepository
 import com.lanyan.chat.data.repository.MemoryRepository
+import com.lanyan.chat.data.update.UpdateChecker
 import com.lanyan.chat.domain.AttachmentReader
 import com.lanyan.chat.domain.MemoryConsolidator
 import com.lanyan.chat.domain.MemoryEngine
@@ -53,6 +55,8 @@ class AppContainer(context: android.content.Context) {
     val memoryEngine = MemoryEngine(memoryRepository, AttachmentReader())
     val memoryConsolidator = MemoryConsolidator(memoryRepository, chatRepository, modelGateway)
     val suggestionEngine = SuggestionEngine(modelGateway)
-    val chatExportService = ChatExportService(appContext, database, "1.7.0")
+    val chatExportService = ChatExportService(appContext, database, "1.8.0")
     val chatImportService = ChatImportService(appContext, database)
+    val deepseekShareClient = DeepseekShareClient(database)
+    val updateChecker = UpdateChecker(currentVersionName = "1.8.0")
 }

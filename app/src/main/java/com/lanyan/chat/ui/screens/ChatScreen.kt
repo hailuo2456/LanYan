@@ -494,6 +494,7 @@ private fun ChatContent(
                         null
                     },
                     groupModeEnabled = state.settings.groupModeEnabled && state.currentConversationId == null,
+                    suggestionsEnabled = state.settings.suggestionsEnabled,
                     onCreateGroup = { showGroupCreate = true },
                 )
             } else {
@@ -666,6 +667,7 @@ private fun EmptyChat(
     onRefreshSuggestions: () -> Unit,
     onOpenSettings: (() -> Unit)?,
     groupModeEnabled: Boolean,
+    suggestionsEnabled: Boolean,
     onCreateGroup: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -723,30 +725,34 @@ private fun EmptyChat(
                 Text("群组模式（Beta）")
             }
         }
-        Spacer(Modifier.height(24.dp))
-        (suggestions.ifEmpty { SuggestionEngine.FALLBACK }).forEach { suggestion ->
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.widthIn(max = 520.dp).fillMaxWidth().clickable { onSuggestion(suggestion) },
+        // 推荐问题可在设置里关闭：关闭后连同「换一批」一起隐藏，
+        // 不再占用首页空间，也不会再消耗 Token 生成。
+        if (suggestionsEnabled) {
+            Spacer(Modifier.height(24.dp))
+            (suggestions.ifEmpty { SuggestionEngine.FALLBACK }).forEach { suggestion ->
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.widthIn(max = 520.dp).fillMaxWidth().clickable { onSuggestion(suggestion) },
+                ) {
+                    Text(suggestion, modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp))
+                }
+                Spacer(Modifier.height(10.dp))
+            }
+            TextButton(
+                onClick = onRefreshSuggestions,
+                enabled = !suggestionsLoading,
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant),
             ) {
-                Text(suggestion, modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp))
+                if (suggestionsLoading) {
+                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                } else {
+                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                }
+                Spacer(Modifier.width(6.dp))
+                Text("换一批", style = MaterialTheme.typography.labelMedium)
             }
-            Spacer(Modifier.height(10.dp))
-        }
-        TextButton(
-            onClick = onRefreshSuggestions,
-            enabled = !suggestionsLoading,
-            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant),
-        ) {
-            if (suggestionsLoading) {
-                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-            } else {
-                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-            }
-            Spacer(Modifier.width(6.dp))
-            Text("换一批", style = MaterialTheme.typography.labelMedium)
         }
     }
 }

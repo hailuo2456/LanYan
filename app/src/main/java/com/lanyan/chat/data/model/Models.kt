@@ -14,6 +14,8 @@ data class ApiSettings(
     val profiles: List<ModelProfile> = emptyList(),
     val activeProfileId: String? = null,
     val groupModeEnabled: Boolean = false,
+    /** 首页是否显示 AI 推荐的提问与「换一批」按钮。 */
+    val suggestionsEnabled: Boolean = true,
 ) {
     /** 按 id 取模型配置；都未命中时回退到默认/第一个。 */
     fun resolveProfile(id: String? = null): ModelProfile? {

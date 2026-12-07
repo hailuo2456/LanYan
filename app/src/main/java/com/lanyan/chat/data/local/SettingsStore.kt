@@ -94,6 +94,7 @@ class SettingsStore(private val context: Context) {
             profiles = profiles,
             activeProfileId = values[Keys.ACTIVE_PROFILE],
             groupModeEnabled = values[Keys.GROUP_MODE] ?: false,
+            suggestionsEnabled = values[Keys.SUGGESTIONS_ENABLED] ?: true,
         )
     }
 
@@ -140,6 +141,7 @@ class SettingsStore(private val context: Context) {
             values[Keys.AUTO_MEMORY] = settings.autoOrganizeMemory
             values[Keys.THEME_MODE] = settings.themeMode.name
             values[Keys.GROUP_MODE] = settings.groupModeEnabled
+            values[Keys.SUGGESTIONS_ENABLED] = settings.suggestionsEnabled
             values[Keys.MODEL_PROFILES] = settingsJson.encodeToString(
                 ListSerializer(StoredModelProfile.serializer()),
                 settings.profiles.map {
@@ -170,6 +172,10 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setGroupMode(enabled: Boolean) {
         context.settingsDataStore.edit { it[Keys.GROUP_MODE] = enabled }
+    }
+
+    suspend fun setSuggestionsEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.SUGGESTIONS_ENABLED] = enabled }
     }
 
     private fun profileKey(id: String) = "api_key_$id"
@@ -222,6 +228,7 @@ class SettingsStore(private val context: Context) {
         val MODEL_PROFILES = stringPreferencesKey("model_profiles")
         val ACTIVE_PROFILE = stringPreferencesKey("active_profile")
         val GROUP_MODE = booleanPreferencesKey("group_mode_enabled")
+        val SUGGESTIONS_ENABLED = booleanPreferencesKey("home_suggestions_enabled")
         const val API_KEY_SECURE = "api_key"
     }
 }
