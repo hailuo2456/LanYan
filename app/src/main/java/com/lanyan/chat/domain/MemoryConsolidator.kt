@@ -59,7 +59,18 @@ class MemoryConsolidator(
             .take(conversation?.summarizedMessageCount ?: 0)
             .count { it.content.isNotBlank() || it.imagePaths.isNotBlank() }
         if (messages.size - existing < SUMMARY_INTERVAL || messages.size <= KEEP_RECENT) return false
-        val end = messages.size - KEEP_RECENT
+
+        // 带附件/图片的消息不能进摘要：它们的价值在完整正文，压成 350 字摘要等于丢弃，
+        // 而摘要完成后这些消息会从上下文消失，模型就再也读不到文件内容。
+        // 因此只在「不越过最后一轮附件消息」的范围内折叠。
+        val lastPinnedIndex = messages.indexOfLast { it.isPinnedByContent() }
+        var end = messages.size - KEEP_RECENT
+        if (lastPinnedIndex >= 0 && lastPinnedIndex >= existing) {
+            // 留出该消息，避免把它卷进摘要
+            end = minOf(end, lastPinnedIndex)
+        }
+        if (end <= existing) return false
+
         val toSummarize = messages.take(end).drop(existing)
         if (toSummarize.isEmpty()) return false
         val oldSummary = conversation?.summary.orEmpty()
@@ -91,7 +102,11 @@ class MemoryConsolidator(
      * 图片消息即使没有文字也要计入，因为用户确实发过它们。
      */
     private fun List<MessageEntity>.countableForContext(): List<MessageEntity> =
-        filter { it.status != DeliveryStatus.ERROR && (it.content.isNotBlank() || it.imagePaths.isNotBlank()) }
+        filter { it.status != DeliveryStatus.ERROR && (it.content.isNotBlank() || it.imagePaths.isNotBlank() || it.attachmentPaths.isNotBlank()) }
+
+    /** 正文无法被摘要无损压缩的消息：带附件或图片。 */
+    private fun MessageEntity.isPinnedByContent(): Boolean =
+        attachmentPaths.isNotBlank() || imagePaths.isNotBlank()
 
     private fun extract(text: String, conversationId: String): List<MemoryEntity> {
         val now = System.currentTimeMillis()

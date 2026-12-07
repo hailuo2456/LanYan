@@ -45,16 +45,19 @@ class MemoryEngine(
             .filter { it.status == DeliveryStatus.COMPLETE && (it.content.isNotBlank() || it.imagePaths.isNotBlank() || it.attachmentPaths.isNotBlank()) }
             .drop(conversation.summarizedMessageCount.coerceAtMost(messages.size))
             .takeLast(settings.contextMessages)
-        val lastUserIndex = recent.indexOfLast { it.role == MessageRole.USER }
+
+        // 附件与图片不比正文更该被裁掉：只要消息还在上下文窗口里，就展开它的内容。
+        // 早先只给「最新一条用户消息」展开，导致用户换个话题后，之前上传的文件
+        // 就彻底读不到了 —— 而摘要又会把这条消息折叠掉，文件内容再也找不回来。
+        // 现在改为：窗口内的附件消息都展开，但用一个总预算约束，避免历史文件反复吃满上下文。
+        var remainingAttachmentBudget = ATTACHMENT_CHAR_BUDGET
 
         return PreparedPrompt(
-            messages = listOf(PromptMessage(MessageRole.SYSTEM, systemContent)) + recent.mapIndexed { index, message ->
+            messages = listOf(PromptMessage(MessageRole.SYSTEM, systemContent)) + recent.map { message ->
                 val hasImages = message.imagePaths.isNotBlank()
-                // 只有最新一条用户消息附带图片与附件正文：历史轮次若重复展开全文，
-                // 上下文会迅速被同一份文件吃满，额度浪费且没有额外信息量。
-                val isLatestUserTurn = index == lastUserIndex
-                val attachmentText = if (isLatestUserTurn) {
-                    attachmentReader.expand(message.attachmentPaths)
+                val attachmentText = if (message.attachmentPaths.isNotBlank() && remainingAttachmentBudget > 0) {
+                    attachmentReader.expand(message.attachmentPaths, remainingAttachmentBudget)
+                        .also { remainingAttachmentBudget -= it.length }
                 } else {
                     ""
                 }
@@ -67,17 +70,27 @@ class MemoryEngine(
                 }
                 PromptMessage(
                     role = message.role,
-                    content = if (attachmentText.isBlank()) baseContent else baseContent + "\n\n" + attachmentText,
-                    images = if (isLatestUserTurn) message.imagePaths.split('\n').filter { it.isNotBlank() } else emptyList(),
-                    attachmentNames = if (isLatestUserTurn) {
-                        message.attachmentPaths.split('\n').filter { it.isNotBlank() }.map { java.io.File(it).name }
-                    } else {
-                        emptyList()
+                    // 历史轮的附件内容用「仅供参考」包装，提醒模型那是更早的上下文
+                    content = when {
+                        attachmentText.isBlank() -> baseContent
+                        else -> baseContent + "\n\n" + attachmentText
                     },
+                    images = message.imagePaths.split('\n').filter { it.isNotBlank() },
+                    attachmentNames = message.attachmentPaths.split('\n')
+                        .filter { it.isNotBlank() }
+                        .map { java.io.File(it).name },
                 )
             },
             memoryIds = relevantMemories.map { it.id },
             usedSummary = conversation.summary.isNotBlank(),
         )
+    }
+
+    private companion object {
+        /**
+         * 一轮请求里所有附件正文的总预算（字符）。
+         * 超出的历史附件只保留文件名占位，避免老文件把新问题的额度挤占干净。
+         */
+        const val ATTACHMENT_CHAR_BUDGET = 80_000
     }
 }

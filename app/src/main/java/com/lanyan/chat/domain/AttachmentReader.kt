@@ -19,14 +19,22 @@ class AttachmentReader(
      * 每个文件都会带上文件名与截断说明，让模型知道内容边界；
      * 超出总预算时按顺序截断，并在结尾说明「还有几个文件未展开」。
      */
-    fun expand(paths: String): String {
+    /**
+     * [paths] 是用换行分隔的本地路径。
+     * [budgetOverride] 用于调用方统一分配总预算（如历史消息共享一个额度）。
+     *
+     * 每个文件都会带上文件名与截断说明，让模型知道内容边界；
+     * 超出总预算时按顺序截断，并在结尾说明「还有几个文件未展开」。
+     */
+    fun expand(paths: String, budgetOverride: Int? = null): String {
         if (paths.isBlank()) return ""
+        val total = budgetOverride ?: maxTotalChars
         // 预算为 0 表示「不展开任何附件」（见 NONE），此时不该产生任何提示文字
-        if (maxTotalChars <= 0 || maxCharsPerFile <= 0) return ""
+        if (total <= 0 || maxCharsPerFile <= 0) return ""
         val files = paths.split('\n').filter { it.isNotBlank() }
         if (files.isEmpty()) return ""
         val builder = StringBuilder()
-        var remaining = maxTotalChars
+        var remaining = total
         var skipped = 0
 
         files.forEach { path ->
