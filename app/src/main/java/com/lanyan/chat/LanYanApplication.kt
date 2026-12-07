@@ -55,8 +55,8 @@ class AppContainer(context: android.content.Context) {
     val memoryEngine = MemoryEngine(memoryRepository, AttachmentReader())
     val memoryConsolidator = MemoryConsolidator(memoryRepository, chatRepository, modelGateway)
     val suggestionEngine = SuggestionEngine(modelGateway)
-    val chatExportService = ChatExportService(appContext, database, "1.8.1")
+    val chatExportService = ChatExportService(appContext, database, "1.8.2")
     val chatImportService = ChatImportService(appContext, database)
-    val deepseekShareClient = DeepseekShareClient(database)
-    val updateChecker = UpdateChecker(currentVersionName = "1.8.1")
+    val deepseekShareClient = DeepseekShareClient(appContext, database)
+    val updateChecker = UpdateChecker(currentVersionName = "1.8.2")
 }
