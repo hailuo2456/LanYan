@@ -14,8 +14,8 @@ android {
         applicationId = "com.lanyan.chat"
         minSdk = 26
         targetSdk = 35
-        versionCode = 26
-        versionName = "1.8.3"
+        versionCode = 27
+        versionName = "1.9.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
     }
