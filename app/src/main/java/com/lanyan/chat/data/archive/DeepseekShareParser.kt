@@ -109,20 +109,23 @@ object DeepseekShareParser {
             val obj = item as? JsonObject ?: return@mapNotNull null
             val role = obj.string("role").orEmpty().uppercase()
             val text = joinFragments(obj["fragments"])
-            if (text.isBlank()) return@mapNotNull null
+            val files = parseFiles(obj["fragments"])
+            // 纯 FILE 消息（只发图片没写字）也要保留，否则图片会整条丢失
+            if (text.isBlank() && files.isEmpty()) return@mapNotNull null
             SharedNode(
                 messageId = obj.string("message_id").orEmpty(),
                 parentId = obj.string("parent_id").orEmpty(),
                 role = role,
                 text = text,
                 insertedAt = obj.string("inserted_at")?.toDoubleOrNull(),
+                files = files,
             )
         }
         if (nodes.isEmpty()) return emptyList()
         return pickMainChain(nodes).mapNotNull { node ->
             when (node.role) {
-                "USER" -> DeepseekSharedMessage(MessageRole.USER, node.text, node.insertedAt)
-                "ASSISTANT" -> DeepseekSharedMessage(MessageRole.ASSISTANT, node.text, node.insertedAt)
+                "USER" -> DeepseekSharedMessage(MessageRole.USER, node.text, node.insertedAt, node.files)
+                "ASSISTANT" -> DeepseekSharedMessage(MessageRole.ASSISTANT, node.text, node.insertedAt, node.files)
                 // SYSTEM / TOOL 不导入：分享者的系统提示词不该带进别人的应用
                 else -> null
             }
@@ -182,6 +185,36 @@ object DeepseekShareParser {
         return parts.joinToString("\n").trim()
     }
 
+    /**
+     * 提取 FILE 片段里的文件（图片 / 附件）。
+     *
+     * 结构：`{ "type": "FILE", "files": [ { file_name, signed_path, is_image, ... } ] }`
+     *
+     * `signed_path` 形如 `/file?file_id=xxx&state=xxx`，下载时还需要：
+     * - 基地址 `https://files.deepseeksvc.com` + `/api` 前缀
+     * - 追加 `ty` 参数，合法值为 `p` / `t` / `r`（`p` 是原文件）
+     * 缺 `ty` 会返回 400（"missing field ty"），这是实测踩出来的。
+     */
+    private fun parseFiles(element: JsonElement?): List<DeepseekSharedFile> {
+        val array = element as? JsonArray ?: return emptyList()
+        return array.mapNotNull { item ->
+            val obj = item as? JsonObject ?: return@mapNotNull null
+            if (obj.string("type").orEmpty().uppercase() != "FILE") return@mapNotNull null
+            val files = obj["files"] as? JsonArray ?: return@mapNotNull null
+            files.mapNotNull { entry ->
+                val file = entry as? JsonObject ?: return@mapNotNull null
+                val signedPath = file.string("signed_path").orEmpty()
+                if (signedPath.isBlank()) return@mapNotNull null
+                DeepseekSharedFile(
+                    fileName = file.string("file_name").orEmpty().ifBlank { "file" },
+                    signedPath = signedPath,
+                    isImage = file.string("is_image")?.toBooleanStrictOrNull() == true,
+                    sizeBytes = file.string("file_size")?.toLongOrNull() ?: 0L,
+                )
+            }
+        }.flatten()
+    }
+
     private fun JsonElement.asString(): String? = (this as? JsonPrimitive)?.contentOrNull
 
     private fun JsonObject.string(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
@@ -192,6 +225,7 @@ object DeepseekShareParser {
         val role: String,
         val text: String,
         val insertedAt: Double?,
+        val files: List<DeepseekSharedFile> = emptyList(),
     )
 }
 
@@ -205,8 +239,19 @@ data class DeepseekSharedMessage(
     val text: String,
     /** 分享数据里的秒级时间戳（带小数），可能为 null。 */
     val insertedAt: Double?,
+    /** 这条消息附带的图片/文件。纯图片消息的 text 可能为空。 */
+    val files: List<DeepseekSharedFile> = emptyList(),
 ) {
     /** 换算成本地毫秒；缺失时返回 0，由调用方兜底排序。 */
     val createdAtMillis: Long
         get() = insertedAt?.let { (it * 1000).toLong() } ?: 0L
 }
+
+/** 分享里的一个文件（多为图片）。 */
+data class DeepseekSharedFile(
+    val fileName: String,
+    /** 形如 `/file?file_id=xxx&state=xxx`，需拼基地址并补 `ty` 参数。 */
+    val signedPath: String,
+    val isImage: Boolean,
+    val sizeBytes: Long,
+)
