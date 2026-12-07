@@ -135,6 +135,9 @@ class FakeMemoryDao : MemoryDao {
 class FakeModelGateway(private var reply: String = "模拟摘要") : ModelGateway {
     val calls = mutableListOf<List<PromptMessage>>()
 
+    /** 设置后 streamChat 会先回调这段思考内容。 */
+    var reasoning: String? = null
+
     var nextReply: String
         get() = reply
         set(value) {
@@ -145,8 +148,10 @@ class FakeModelGateway(private var reply: String = "模拟摘要") : ModelGatewa
         settings: ApiSettings,
         messages: List<PromptMessage>,
         onDelta: (String) -> Unit,
+        onReasoning: (String) -> Unit,
     ): String {
         calls += messages
+        reasoning?.let { onReasoning(it) }
         onDelta(reply)
         return reply
     }

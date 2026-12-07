@@ -52,6 +52,10 @@ data class MessageEntity(
     @ColumnInfo(defaultValue = "''") val imagePaths: String = "",
     /** 附件本地路径，换行分隔；文本类附件的内容在发送时注入 prompt。 */
     @ColumnInfo(defaultValue = "''") val attachmentPaths: String = "",
+    /** 推理模型的思考过程（reasoning_content），仅用于展示，不进入上下文。 */
+    @ColumnInfo(defaultValue = "''") val reasoning: String = "",
+    /** 思考耗时（毫秒）。0 表示没有思考或未记录。 */
+    @ColumnInfo(defaultValue = "0") val reasoningMillis: Long = 0,
     val senderConversationId: String? = null,
     val senderName: String? = null,
 )

@@ -208,21 +208,49 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 )
                 pending = assistant
                 container.chatRepository.saveMessage(assistant)
-                val answer = container.modelGateway.streamChat(effectiveSettings, prompt.messages) { delta ->
-                    partial.append(delta)
-                    val streaming = assistant.copy(content = partial.toString())
-                    _uiState.update { state ->
-                        state.copy(
-                            messages = state.messages.map { message ->
-                                if (message.id == assistant.id) streaming else message
-                            },
+                val reasoningBuffer = StringBuilder()
+                var reasoningStartedAt = 0L
+                var reasoningMillis = 0L
+                val answer = container.modelGateway.streamChat(
+                    effectiveSettings,
+                    prompt.messages,
+                    onDelta = { delta ->
+                        partial.append(delta)
+                        val streaming = assistant.copy(content = partial.toString())
+                        _uiState.update { state ->
+                            state.copy(
+                                messages = state.messages.map { message ->
+                                    if (message.id == assistant.id) streaming else message
+                                },
+                            )
+                        }
+                    },
+                    onReasoning = { delta ->
+                        if (reasoningStartedAt == 0L) reasoningStartedAt = System.currentTimeMillis()
+                        reasoningBuffer.append(delta)
+                        val snapshot = assistant.copy(
+                            content = partial.toString(),
+                            reasoning = reasoningBuffer.toString(),
+                            reasoningMillis = System.currentTimeMillis() - reasoningStartedAt,
                         )
-                    }
+                        _uiState.update { state ->
+                            state.copy(
+                                messages = state.messages.map { message ->
+                                    if (message.id == assistant.id) snapshot else message
+                                },
+                            )
+                        }
+                    },
+                )
+                if (reasoningStartedAt > 0L) {
+                    reasoningMillis = System.currentTimeMillis() - reasoningStartedAt
                 }
                 container.chatRepository.updateMessage(
                     assistant.copy(
                         content = answer.ifBlank { "模型返回了空内容，请稍后重试。" },
                         status = DeliveryStatus.COMPLETE,
+                        reasoning = reasoningBuffer.toString(),
+                        reasoningMillis = reasoningMillis,
                     ),
                 )
                 container.chatRepository.touchConversation(conversation.id)
@@ -319,21 +347,49 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 )
                 pending = assistant
                 container.chatRepository.saveMessage(assistant)
-                val answer = container.modelGateway.streamChat(effective, prompt.messages) { delta ->
-                    partial.append(delta)
-                    val streaming = assistant.copy(content = partial.toString())
-                    _uiState.update { state ->
-                        state.copy(
-                            messages = state.messages.map { message ->
-                                if (message.id == assistant.id) streaming else message
-                            },
+                val reasoningBuffer = StringBuilder()
+                var reasoningStartedAt = 0L
+                var reasoningMillis = 0L
+                val answer = container.modelGateway.streamChat(
+                    effective,
+                    prompt.messages,
+                    onDelta = { delta ->
+                        partial.append(delta)
+                        val streaming = assistant.copy(content = partial.toString())
+                        _uiState.update { state ->
+                            state.copy(
+                                messages = state.messages.map { message ->
+                                    if (message.id == assistant.id) streaming else message
+                                },
+                            )
+                        }
+                    },
+                    onReasoning = { delta ->
+                        if (reasoningStartedAt == 0L) reasoningStartedAt = System.currentTimeMillis()
+                        reasoningBuffer.append(delta)
+                        val snapshot = assistant.copy(
+                            content = partial.toString(),
+                            reasoning = reasoningBuffer.toString(),
+                            reasoningMillis = System.currentTimeMillis() - reasoningStartedAt,
                         )
-                    }
+                        _uiState.update { state ->
+                            state.copy(
+                                messages = state.messages.map { message ->
+                                    if (message.id == assistant.id) snapshot else message
+                                },
+                            )
+                        }
+                    },
+                )
+                if (reasoningStartedAt > 0L) {
+                    reasoningMillis = System.currentTimeMillis() - reasoningStartedAt
                 }
                 container.chatRepository.updateMessage(
                     assistant.copy(
                         content = answer.ifBlank { "模型返回了空内容，请稍后重试。" },
                         status = DeliveryStatus.COMPLETE,
+                        reasoning = reasoningBuffer.toString(),
+                        reasoningMillis = reasoningMillis,
                     ),
                 )
                 container.chatRepository.touchConversation(conversationId)
@@ -717,22 +773,50 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
             )
             container.chatRepository.saveMessage(assistant)
             val partial = StringBuilder()
+            val memberReasoning = StringBuilder()
+            var memberReasoningStart = 0L
             try {
-                val answer = container.modelGateway.streamChat(effective, prompt) { delta ->
-                    partial.append(delta)
-                    val streaming = assistant.copy(content = partial.toString())
-                    _uiState.update { state ->
-                        state.copy(
-                            messages = state.messages.map { message ->
-                                if (message.id == assistant.id) streaming else message
-                            },
+                val answer = container.modelGateway.streamChat(
+                    effective,
+                    prompt,
+                    onDelta = { delta ->
+                        partial.append(delta)
+                        val streaming = assistant.copy(content = partial.toString())
+                        _uiState.update { state ->
+                            state.copy(
+                                messages = state.messages.map { message ->
+                                    if (message.id == assistant.id) streaming else message
+                                },
+                            )
+                        }
+                    },
+                    onReasoning = { delta ->
+                        if (memberReasoningStart == 0L) memberReasoningStart = System.currentTimeMillis()
+                        memberReasoning.append(delta)
+                        val snapshot = assistant.copy(
+                            content = partial.toString(),
+                            reasoning = memberReasoning.toString(),
+                            reasoningMillis = System.currentTimeMillis() - memberReasoningStart,
                         )
-                    }
-                }
+                        _uiState.update { state ->
+                            state.copy(
+                                messages = state.messages.map { message ->
+                                    if (message.id == assistant.id) snapshot else message
+                                },
+                            )
+                        }
+                    },
+                )
                 container.chatRepository.updateMessage(
                     assistant.copy(
                         content = answer.ifBlank { "（${member.title} 没有返回内容）" },
                         status = DeliveryStatus.COMPLETE,
+                        reasoning = memberReasoning.toString(),
+                        reasoningMillis = if (memberReasoningStart > 0L) {
+                            System.currentTimeMillis() - memberReasoningStart
+                        } else {
+                            0L
+                        },
                     ),
                 )
             } catch (cancelled: CancellationException) {

@@ -34,6 +34,8 @@ interface ModelGateway {
         settings: ApiSettings,
         messages: List<PromptMessage>,
         onDelta: (String) -> Unit,
+        /** 思考过程增量。模型不支持或未开启时不会调用。 */
+        onReasoning: (String) -> Unit = {},
     ): String
 
     suspend fun complete(settings: ApiSettings, messages: List<PromptMessage>, maxTokens: Int = 600): String
@@ -56,6 +58,7 @@ class OpenAiClient(
         settings: ApiSettings,
         messages: List<PromptMessage>,
         onDelta: (String) -> Unit,
+        onReasoning: (String) -> Unit,
     ): String = withContext(Dispatchers.IO) {
         val requestBody = ChatRequest(
             model = settings.model,
@@ -81,6 +84,7 @@ class OpenAiClient(
                 return@withContext text
             }
             val result = StringBuilder()
+            val reasoningBuilder = StringBuilder()
             body.source().use { source ->
                 while (true) {
                     coroutineContext.ensureActive()
@@ -93,10 +97,18 @@ class OpenAiClient(
                         throw IOException("无法解析流式响应：${it.message ?: "格式错误"}")
                     }
                     chunk.error?.let { throw IOException(it.message) }
-                    val delta = chunk.choices.firstOrNull()?.delta?.content.orEmpty()
-                    if (delta.isNotEmpty()) {
-                        result.append(delta)
-                        onDelta(delta)
+                    val delta = chunk.choices.firstOrNull()?.delta
+                    // 推理模型（如 deepseek-reasoner）把思考过程放在 reasoning_content，
+                    // 与正式答复分开流式推送。两者都要收集，否则思考会混进正文。
+                    val reasoning = delta?.thinking.orEmpty()
+                    if (reasoning.isNotEmpty()) {
+                        reasoningBuilder.append(reasoning)
+                        onReasoning(reasoning)
+                    }
+                    val content = delta?.content.orEmpty()
+                    if (content.isNotEmpty()) {
+                        result.append(content)
+                        onDelta(content)
                     }
                 }
             }
@@ -261,7 +273,19 @@ private data class StreamResponse(
 private data class StreamChoice(val delta: Delta = Delta())
 
 @Serializable
-private data class Delta(val content: String? = null)
+private data class Delta(
+    val content: String? = null,
+    /**
+     * DeepSeek 推理模型把思考过程放在这里（`reasoning_content`）。
+     * 部分兼容实现用 `reasoning` 字段，一并接住。
+     */
+    @SerialName("reasoning_content") val reasoningContent: String? = null,
+    val reasoning: String? = null,
+) {
+    /** 两种字段名统一取值。 */
+    val thinking: String?
+        get() = reasoningContent?.takeIf { it.isNotEmpty() } ?: reasoning
+}
 
 @Serializable
 private data class CompletionResponse(

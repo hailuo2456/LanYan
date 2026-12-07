@@ -45,6 +45,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
@@ -56,6 +57,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Info
@@ -110,6 +112,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
@@ -883,12 +886,24 @@ private fun MessageItem(
                         modifier = Modifier.padding(bottom = 2.dp),
                     )
                 }
+                // 思考过程：有内容时在正文之前显示可折叠区块
+                if (message.reasoning.isNotBlank() || message.status == DeliveryStatus.STREAMING) {
+                    if (message.reasoning.isNotBlank()) {
+                        ReasoningBlock(
+                            reasoning = message.reasoning,
+                            elapsedMillis = message.reasoningMillis,
+                            streaming = message.status == DeliveryStatus.STREAMING,
+                        )
+                    }
+                }
                 if (message.content.isBlank() && message.status == DeliveryStatus.STREAMING) {
-                    Text(
-                        "正在思考…",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 8.dp),
-                    )
+                    if (message.reasoning.isBlank()) {
+                        Text(
+                            "正在思考…",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 8.dp),
+                        )
+                    }
                 } else if (message.content.isNotBlank()) {
                     MessageContent(message.content)
                 }
@@ -929,6 +944,84 @@ private fun MessageItem(
 
     viewingImage?.let { file ->
         ImageViewerDialog(file = file, onDismiss = { viewingImage = null })
+    }
+}
+
+/**
+ * 思考过程折叠块。
+ *
+ * 平时只显示一行「已思考（用时 N 秒）」，点击展开推理内容，再点收起。
+ * 流式生成过程中默认展开，让用户看到模型正在推理；正文出现后自动收起，
+ * 避免占据屏幕。
+ */
+@Composable
+private fun ReasoningBlock(
+    reasoning: String,
+    elapsedMillis: Long,
+    streaming: Boolean,
+) {
+    // 是否展开：流式时默认展开；结束后自动收起，但用户手动切换后不再被覆盖
+    var expanded by remember(reasoning.length == 0) { mutableStateOf(streaming) }
+    var userToggled by remember { mutableStateOf(false) }
+    LaunchedEffect(streaming) {
+        if (!userToggled) expanded = streaming
+    }
+    val seconds = (elapsedMillis / 1000.0)
+    val label = when {
+        streaming -> "正在思考"
+        seconds >= 1.0 -> "已思考（用时 ${"%.0f".format(seconds)} 秒）"
+        else -> "已思考"
+    }
+    val accent = MaterialTheme.colorScheme.primary.copy(alpha = 0.75f)
+
+    Column(modifier = Modifier.padding(bottom = 4.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .clickable {
+                    userToggled = true
+                    expanded = !expanded
+                }
+                .padding(vertical = 4.dp, horizontal = 2.dp),
+        ) {
+            Icon(
+                Icons.Rounded.AutoAwesome,
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(15.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                label,
+                style = MaterialTheme.typography.labelMedium,
+                color = accent,
+            )
+            Spacer(Modifier.width(4.dp))
+            Icon(
+                if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ChevronRight,
+                contentDescription = if (expanded) "收起思考过程" else "展开思考过程",
+                tint = accent,
+                modifier = Modifier.size(15.dp),
+            )
+        }
+        AnimatedVisibility(visible = expanded, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+            ) {
+                SelectionContainer {
+                    Text(
+                        text = reasoning.trim(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        lineHeight = 22.sp,
+                        modifier = Modifier.padding(12.dp),
+                    )
+                }
+            }
+        }
     }
 }
 
