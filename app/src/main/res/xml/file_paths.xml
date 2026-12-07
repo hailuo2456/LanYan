@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  仅用于把已下载的更新包交给系统安装器读取。
+  作用域收窄到 updates 目录，不暴露应用内其他文件。
+-->
+<paths>
+    <external-files-path name="updates" path="updates/" />
+    <files-path name="updates_internal" path="updates/" />
+</paths>

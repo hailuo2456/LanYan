@@ -107,6 +107,9 @@ fun SettingsScreen(
     onImportDeepseekShare: (String) -> Unit,
     onSuggestionsChange: (Boolean) -> Unit,
     onCheckUpdate: () -> Unit,
+    onDownloadUpdate: () -> Unit,
+    onInstallUpdate: () -> Unit,
+    onDismissUpdate: () -> Unit,
     onDismissNotice: () -> Unit,
 ) {
     val loadedSettings = state.settings
@@ -548,12 +551,45 @@ fun SettingsScreen(
                                         Text(
                                             info.releaseNotes,
                                             style = MaterialTheme.typography.bodySmall,
-                                            maxLines = 8,
+                                            maxLines = 6,
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                     }
-                                    Spacer(Modifier.height(10.dp))
-                                    Button(onClick = { openUrl(info.downloadUrl) }) { Text("前往下载") }
+                                    Spacer(Modifier.height(12.dp))
+                                    when {
+                                        state.downloadedApkPath != null -> {
+                                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                Button(
+                                                    onClick = onInstallUpdate,
+                                                    modifier = Modifier.weight(1f),
+                                                ) { Text("立即安装") }
+                                                OutlinedButton(onClick = onDismissUpdate) { Text("稍后") }
+                                            }
+                                        }
+                                        state.downloadProgress != null -> {
+                                            val progress = state.downloadProgress
+                                            Text(
+                                                "正在下载… ${(progress * 100).toInt()}%",
+                                                style = MaterialTheme.typography.bodySmall,
+                                            )
+                                            Spacer(Modifier.height(8.dp))
+                                            LinearProgressIndicator(
+                                                progress = { progress },
+                                                modifier = Modifier.fillMaxWidth(),
+                                            )
+                                        }
+                                        else -> {
+                                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                Button(
+                                                    onClick = onDownloadUpdate,
+                                                    modifier = Modifier.weight(1f),
+                                                ) { Text("下载更新") }
+                                                OutlinedButton(onClick = { openUrl(info.releasePageUrl) }) {
+                                                    Text("网页查看")
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         } else {

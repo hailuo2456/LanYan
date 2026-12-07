@@ -56,6 +56,10 @@ data class MainUiState(
     val archiving: Boolean = false,
     val checkingUpdate: Boolean = false,
     val updateInfo: UpdateChecker.UpdateResult? = null,
+    /** 更新包下载进度 0..1；null 表示未在下载。 */
+    val downloadProgress: Float? = null,
+    /** 下载完成、等待用户点击安装的本地路径。 */
+    val downloadedApkPath: String? = null,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -605,6 +609,55 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 _uiState.update { it.copy(checkingUpdate = false) }
             }
         }
+    }
+
+    /** 下载更新包，完成后进入「可安装」状态。 */
+    fun downloadUpdate() {
+        val info = _uiState.value.updateInfo ?: return
+        if (_uiState.value.downloadProgress != null) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(downloadProgress = 0f, downloadedApkPath = null) }
+            try {
+                val file = container.apkDownloader.download(
+                    url = info.downloadUrl,
+                    fileName = "LanYan-${info.latestVersion}.apk",
+                ) { downloaded, total ->
+                    val ratio = if (total > 0) {
+                        (downloaded.toFloat() / total).coerceIn(0f, 1f)
+                    } else {
+                        // 服务端未给长度时用已下载量做弱进度（最多停在 0.95，避免看起来卡住）
+                        (downloaded / 20_000_000f).coerceIn(0f, 0.95f)
+                    }
+                    _uiState.update { it.copy(downloadProgress = ratio) }
+                }
+                _uiState.update {
+                    it.copy(downloadProgress = null, downloadedApkPath = file.absolutePath)
+                }
+                showNotice("下载完成，点击「立即安装」")
+            } catch (error: Exception) {
+                _uiState.update { it.copy(downloadProgress = null) }
+                showNotice(error.message ?: "下载失败")
+            }
+        }
+    }
+
+    /** 拉起系统安装器。没有「安装未知应用」权限时先引导授权。 */
+    fun installUpdate() {
+        val path = _uiState.value.downloadedApkPath ?: return
+        if (!container.apkInstaller.canInstall()) {
+            showNotice("请允许澜言安装应用，然后回来点「立即安装」")
+            container.apkInstaller.openInstallPermissionSettings()
+            return
+        }
+        container.apkInstaller.install(java.io.File(path))
+            .onSuccess { showNotice("请按系统提示完成安装") }
+            .onFailure { showNotice(it.message ?: "无法启动安装") }
+    }
+
+    /** 关闭更新提示并清理已下载的包。 */
+    fun dismissUpdate() {
+        _uiState.update { it.copy(updateInfo = null, downloadedApkPath = null, downloadProgress = null) }
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { container.apkDownloader.cleanup() }
     }
 
     /** 用已有对话的智能体创建一个群组会话。 */
