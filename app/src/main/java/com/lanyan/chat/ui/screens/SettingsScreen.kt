@@ -418,7 +418,10 @@ fun SettingsScreen(
                     )
                 }
 
-                SettingsSection(title = "生成参数", description = "按模型服务能力调整，较大的上下文会消耗更多 Token。") {
+                SettingsSection(
+                    title = "生成参数",
+                    description = "按模型服务能力调整，较大的上下文会消耗更多 Token。「最大输出 Token」太小会导致长回答被截断。",
+                ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("随机性 Temperature", modifier = Modifier.weight(1f))
                         Text(String.format("%.1f", form.temperature), color = MaterialTheme.colorScheme.primary)

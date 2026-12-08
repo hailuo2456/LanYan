@@ -211,6 +211,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 val reasoningBuffer = StringBuilder()
                 var reasoningStartedAt = 0L
                 var reasoningMillis = 0L
+                var truncationWarning: String? = null
                 val answer = container.modelGateway.streamChat(
                     effectiveSettings,
                     prompt.messages,
@@ -241,6 +242,9 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                             )
                         }
                     },
+                    onTruncatedNotice = {
+                        truncationWarning = TRUNCATION_HINT
+                    },
                 )
                 if (reasoningStartedAt > 0L) {
                     reasoningMillis = System.currentTimeMillis() - reasoningStartedAt
@@ -251,8 +255,10 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                         status = DeliveryStatus.COMPLETE,
                         reasoning = reasoningBuffer.toString(),
                         reasoningMillis = reasoningMillis,
+                        errorText = truncationWarning,
                     ),
                 )
+                if (truncationWarning != null) showNotice(truncationWarning!!)
                 container.chatRepository.touchConversation(conversation.id)
                 maintenanceJob = viewModelScope.launch(Dispatchers.IO) {
                     runCatching { generateTitleIfNeeded(conversation.id, effectiveSettings) }
@@ -350,6 +356,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 val reasoningBuffer = StringBuilder()
                 var reasoningStartedAt = 0L
                 var reasoningMillis = 0L
+                var truncationWarning: String? = null
                 val answer = container.modelGateway.streamChat(
                     effective,
                     prompt.messages,
@@ -380,6 +387,9 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                             )
                         }
                     },
+                    onTruncatedNotice = {
+                        truncationWarning = TRUNCATION_HINT
+                    },
                 )
                 if (reasoningStartedAt > 0L) {
                     reasoningMillis = System.currentTimeMillis() - reasoningStartedAt
@@ -390,8 +400,10 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                         status = DeliveryStatus.COMPLETE,
                         reasoning = reasoningBuffer.toString(),
                         reasoningMillis = reasoningMillis,
+                        errorText = truncationWarning,
                     ),
                 )
+                if (truncationWarning != null) showNotice(truncationWarning!!)
                 container.chatRepository.touchConversation(conversationId)
             } catch (cancelled: CancellationException) {
                 withContext(NonCancellable) {
@@ -1059,6 +1071,10 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         const val SUGGESTION_TTL_MS = 24 * 60 * 60 * 1000L
         const val MAX_IMAGES_PER_MESSAGE = 3
         const val MAX_ATTACHMENTS_PER_MESSAGE = 3
+
+        /** 输出被 max_tokens 截断时给用户的提示。 */
+        const val TRUNCATION_HINT =
+            "输出已达「最大输出 Token」上限被截断，可在 设置 → 生成参数 调大后重新生成"
     }
 
     class Factory(private val container: AppContainer) : ViewModelProvider.Factory {

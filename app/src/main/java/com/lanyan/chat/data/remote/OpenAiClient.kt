@@ -36,6 +36,8 @@ interface ModelGateway {
         onDelta: (String) -> Unit,
         /** 思考过程增量。模型不支持或未开启时不会调用。 */
         onReasoning: (String) -> Unit = {},
+        /** 输出因 max_tokens 用尽被截断时回调一次。 */
+        onTruncatedNotice: () -> Unit = {},
     ): String
 
     suspend fun complete(settings: ApiSettings, messages: List<PromptMessage>, maxTokens: Int = 600): String
@@ -45,7 +47,10 @@ class OpenAiClient(
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(120, TimeUnit.SECONDS)
+        // 这是「两次读之间的最长间隔」，不是请求总时长。
+        // 推理模型在思考阶段可能长时间不吐字，长文本生成中途也可能停顿，
+        // 原来的 120 秒在长文本上会中途掐断连接，表现为输出被拦腰截断。
+        .readTimeout(300, TimeUnit.SECONDS)
         .build(),
     private val json: Json = Json {
         ignoreUnknownKeys = true
@@ -59,6 +64,7 @@ class OpenAiClient(
         messages: List<PromptMessage>,
         onDelta: (String) -> Unit,
         onReasoning: (String) -> Unit,
+        onTruncatedNotice: () -> Unit,
     ): String = withContext(Dispatchers.IO) {
         val requestBody = ChatRequest(
             model = settings.model,
@@ -85,35 +91,93 @@ class OpenAiClient(
             }
             val result = StringBuilder()
             val reasoningBuilder = StringBuilder()
+            // 是否因 max_tokens 用尽被截断
+            var truncated = false
+            // SSE 允许一个事件由多行 data: 组成，空行表示事件结束。
+            // 逐行当独立 JSON 解析会在这种分帧方式下丢内容，因此先累积再解析。
+            val pending = StringBuilder()
+            val onTruncated: () -> Unit = { truncated = true }
             body.source().use { source ->
                 while (true) {
                     coroutineContext.ensureActive()
                     val line = source.readUtf8Line() ?: break
+                    if (line.isEmpty()) {
+                        // 事件分隔：把累积的 data 作为一个完整负载处理
+                        if (pending.isNotEmpty()) {
+                            val handled = consumeSsePayload(pending.toString(), result, reasoningBuilder, onDelta, onReasoning, onTruncated)
+                            pending.clear()
+                            if (handled) break
+                        }
+                        continue
+                    }
+                    // 注释行（以 : 开头）与 event:/id: 等字段与数据无关
+                    if (line.startsWith(":")) continue
                     if (!line.startsWith("data:")) continue
                     val payload = line.removePrefix("data:").trim()
-                    if (payload == "[DONE]") break
+                    if (payload == "[DONE]") {
+                        if (pending.isNotEmpty()) {
+                            consumeSsePayload(pending.toString(), result, reasoningBuilder, onDelta, onReasoning, onTruncated)
+                            pending.clear()
+                        }
+                        break
+                    }
                     if (payload.isBlank()) continue
-                    val chunk = runCatching { json.decodeFromString<StreamResponse>(payload) }.getOrElse {
-                        throw IOException("无法解析流式响应：${it.message ?: "格式错误"}")
-                    }
-                    chunk.error?.let { throw IOException(it.message) }
-                    val delta = chunk.choices.firstOrNull()?.delta
-                    // 推理模型（如 deepseek-reasoner）把思考过程放在 reasoning_content，
-                    // 与正式答复分开流式推送。两者都要收集，否则思考会混进正文。
-                    val reasoning = delta?.thinking.orEmpty()
-                    if (reasoning.isNotEmpty()) {
-                        reasoningBuilder.append(reasoning)
-                        onReasoning(reasoning)
-                    }
-                    val content = delta?.content.orEmpty()
-                    if (content.isNotEmpty()) {
-                        result.append(content)
-                        onDelta(content)
-                    }
+                    if (pending.isNotEmpty()) pending.append('\n')
+                    pending.append(payload)
+                }
+                // 流结束时可能还有未以空行收尾的负载
+                if (pending.isNotEmpty()) {
+                    consumeSsePayload(pending.toString(), result, reasoningBuilder, onDelta, onReasoning, onTruncated)
                 }
             }
+            if (truncated) onTruncatedNotice()
             result.toString()
         }
+    }
+
+    /**
+     * 解析一个完整的 SSE 数据负载。
+     *
+     * 解析失败不再抛异常中断整条流 —— 长文本已经收到的部分远比一条坏帧重要。
+     * 返回 true 表示遇到 [DONE]（由调用方结束循环）。
+     */
+    private fun consumeSsePayload(
+        payload: String,
+        result: StringBuilder,
+        reasoningBuilder: StringBuilder,
+        onDelta: (String) -> Unit,
+        onReasoning: (String) -> Unit,
+        onTruncated: () -> Unit = {},
+    ): Boolean {
+        // 多行 data 按 SSE 规范用 \n 连接；某些实现会直接给完整 JSON，两种情况都能处理
+        val candidate = payload.trim()
+        if (candidate.isEmpty()) return false
+        val chunk = runCatching { json.decodeFromString<StreamResponse>(candidate) }.getOrNull()
+            ?: runCatching {
+                // 退一步：把内嵌的换行去掉再试一次（部分服务端不做转义）
+                json.decodeFromString<StreamResponse>(candidate.replace("\n", ""))
+            }.getOrNull()
+            ?: return false
+
+        chunk.error?.let { throw IOException(it.message) }
+        val choice = chunk.choices.firstOrNull()
+        // finish_reason == "length" 表示输出被 max_tokens 截断，
+        // 这不是网络问题，需要如实告诉用户，而不是悄悄少一段。
+        if (choice?.finishReason == "length") {
+            onTruncated()
+        }
+        val delta = choice?.delta
+        val reasoning = delta?.thinking.orEmpty()
+        if (reasoning.isNotEmpty()) {
+            reasoningBuilder.append(reasoning)
+            onReasoning(reasoning)
+        }
+        val content = delta?.content.orEmpty()
+        if (content.isNotEmpty()) {
+            result.append(content)
+            onDelta(content)
+        }
+        return false
     }
 
     override suspend fun complete(
@@ -270,7 +334,11 @@ private data class StreamResponse(
 )
 
 @Serializable
-private data class StreamChoice(val delta: Delta = Delta())
+private data class StreamChoice(
+    val delta: Delta = Delta(),
+    /** "stop" 正常结束；"length" 表示达到 max_tokens 被截断。 */
+    @SerialName("finish_reason") val finishReason: String? = null,
+)
 
 @Serializable
 private data class Delta(

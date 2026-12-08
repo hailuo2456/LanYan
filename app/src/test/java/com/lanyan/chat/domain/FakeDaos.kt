@@ -138,6 +138,9 @@ class FakeModelGateway(private var reply: String = "模拟摘要") : ModelGatewa
     /** 设置后 streamChat 会先回调这段思考内容。 */
     var reasoning: String? = null
 
+    /** 设置后 streamChat 会回调「被截断」通知。 */
+    var truncated: Boolean = false
+
     var nextReply: String
         get() = reply
         set(value) {
@@ -149,9 +152,11 @@ class FakeModelGateway(private var reply: String = "模拟摘要") : ModelGatewa
         messages: List<PromptMessage>,
         onDelta: (String) -> Unit,
         onReasoning: (String) -> Unit,
+        onTruncatedNotice: () -> Unit,
     ): String {
         calls += messages
         reasoning?.let { onReasoning(it) }
+        if (truncated) onTruncatedNotice()
         onDelta(reply)
         return reply
     }

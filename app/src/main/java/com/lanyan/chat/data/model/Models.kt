@@ -6,7 +6,14 @@ data class ApiSettings(
     val model: String = "deepseek-chat",
     val systemPrompt: String = "你是澜言，一位真诚、严谨、乐于助人的 AI 助手。请使用清晰简洁的语言回答。",
     val temperature: Double = 0.7,
-    val maxTokens: Int = 2048,
+    /**
+     * 单次回复的最大输出 token 数。
+     *
+     * 2048 对长文回答明显不够（英文约 1500 词），会表现为「输出到一半被截断」。
+     * 8192 覆盖绝大多数场景，个别模型上限更低时由服务端自行截断并返回
+     * finish_reason=length，届时应用会提示用户。
+     */
+    val maxTokens: Int = 8192,
     val contextMessages: Int = 12,
     val memoryEnabled: Boolean = true,
     val autoOrganizeMemory: Boolean = true,
