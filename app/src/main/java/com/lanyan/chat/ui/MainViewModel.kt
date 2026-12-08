@@ -74,6 +74,10 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
 
     init {
         viewModelScope.launch {
+            // 老版本遗留的 max_tokens=2048 会导致长回答被截断，启动时迁移一次
+            runCatching { container.settingsStore.migrateLegacyDefaultsIfNeeded() }
+        }
+        viewModelScope.launch {
             container.chatRepository.conversations.collect { conversations ->
                 _uiState.update { state ->
                     val selected = state.currentConversationId

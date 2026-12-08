@@ -44,6 +44,11 @@ data class SuggestionCache(
 )
 
 class SettingsStore(private val context: Context) {
+
+    companion object {
+        /** 早期版本的默认 max_tokens，用于识别「用户没动过」。 */
+        const val LEGACY_DEFAULT_MAX_TOKENS = 2048
+    }
     private val securePreferences by lazy {
         val masterKey = MasterKey.Builder(context)
             .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
@@ -84,7 +89,10 @@ class SettingsStore(private val context: Context) {
             model = values[Keys.MODEL] ?: ApiSettings().model,
             systemPrompt = values[Keys.SYSTEM_PROMPT] ?: ApiSettings().systemPrompt,
             temperature = values[Keys.TEMPERATURE] ?: ApiSettings().temperature,
-            maxTokens = values[Keys.MAX_TOKENS] ?: ApiSettings().maxTokens,
+            // 老配置迁移：早期默认 2048 太小会让长回答被截断。
+            // 用「迁移标记」区分「用户没动过」和「用户主动设成 2048」——
+            // 只在前者情况下抬到新默认值，避免改动用户的有意选择。
+            maxTokens = migrateMaxTokens(values[Keys.MAX_TOKENS], values[Keys.MAX_TOKENS_MIGRATED] ?: false),
             contextMessages = values[Keys.CONTEXT_MESSAGES] ?: ApiSettings().contextMessages,
             memoryEnabled = values[Keys.MEMORY_ENABLED] ?: true,
             autoOrganizeMemory = values[Keys.AUTO_MEMORY] ?: true,
@@ -136,6 +144,8 @@ class SettingsStore(private val context: Context) {
             values[Keys.SYSTEM_PROMPT] = settings.systemPrompt.trim()
             values[Keys.TEMPERATURE] = settings.temperature.coerceIn(0.0, 2.0)
             values[Keys.MAX_TOKENS] = settings.maxTokens.coerceIn(128, 32_768)
+            // 用户手动保存过设置，说明该值已经是他的选择，不再参与迁移
+            values[Keys.MAX_TOKENS_MIGRATED] = true
             values[Keys.CONTEXT_MESSAGES] = settings.contextMessages.coerceIn(2, 50)
             values[Keys.MEMORY_ENABLED] = settings.memoryEnabled
             values[Keys.AUTO_MEMORY] = settings.autoOrganizeMemory
@@ -180,6 +190,41 @@ class SettingsStore(private val context: Context) {
 
     private fun profileKey(id: String) = "api_key_$id"
 
+    /**
+     * 把旧版本遗留的 2048 抬到当前默认值。
+     *
+     * 早期版本默认 max_tokens=2048，长回答会被截断。升级后需要自动抬高，
+     * 但直接改会覆盖用户主动设置的值。因此加一个迁移标记：
+     * - 未迁移过 且 当前值仍是旧默认 2048 → 抬到新默认
+     * - 已迁移过，或用户设成了其他值 → 保持原样
+     */
+    private fun migrateMaxTokens(stored: Int?, migrated: Boolean): Int {
+        val current = stored ?: ApiSettings().maxTokens
+        if (migrated) return current
+        return if (current == LEGACY_DEFAULT_MAX_TOKENS) ApiSettings().maxTokens else current
+    }
+
+    /** 记录迁移已完成，避免用户后来刻意设回 2048 又被改掉。 */
+    suspend fun markMaxTokensMigrated() {
+        context.settingsDataStore.edit { it[Keys.MAX_TOKENS_MIGRATED] = true }
+    }
+
+    /**
+     * 执行一次老配置迁移：把遗留的 2048 写成新默认值并打标记。
+     * 应用启动时调用一次即可，重复调用是安全的。
+     */
+    suspend fun migrateLegacyDefaultsIfNeeded() {
+        context.settingsDataStore.edit { values ->
+            if (values[Keys.MAX_TOKENS_MIGRATED] == true) return@edit
+            val current = values[Keys.MAX_TOKENS]
+            if (current != null && current == LEGACY_DEFAULT_MAX_TOKENS) {
+                values[Keys.MAX_TOKENS] = ApiSettings().maxTokens
+            }
+            // 无论是否命中都打标记，迁移只做一次
+            values[Keys.MAX_TOKENS_MIGRATED] = true
+        }
+    }
+
     suspend fun saveAvatar(isUser: Boolean, path: String?) {
         context.settingsDataStore.edit { values ->
             val key = if (isUser) Keys.USER_AVATAR else Keys.AI_AVATAR
@@ -215,6 +260,8 @@ class SettingsStore(private val context: Context) {
         val SYSTEM_PROMPT = stringPreferencesKey("system_prompt")
         val TEMPERATURE = doublePreferencesKey("temperature")
         val MAX_TOKENS = intPreferencesKey("max_tokens")
+        /** 内部标记：2048 → 8192 的迁移是否已执行。 */
+        val MAX_TOKENS_MIGRATED = booleanPreferencesKey("max_tokens_migrated")
         val CONTEXT_MESSAGES = intPreferencesKey("context_messages")
         val MEMORY_ENABLED = booleanPreferencesKey("memory_enabled")
         val AUTO_MEMORY = booleanPreferencesKey("auto_memory")
