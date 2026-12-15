@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  自适应图标前景层：白色圆环 + 一道水波（「澜」的意象）。
+  圆环直径 67dp，位于 72dp 安全区内，被裁成圆形/圆角方形/水滴形都不会切到。
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 圆环 -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="7"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M84,54 A30,30 0 1,1 24,54 A30,30 0 1,1 84,54 Z" />
+    <!-- 水波 -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M38,54 C43.333,60.667 48.667,60.667 54,54 C59.333,47.333 64.667,47.333 70,54" />
+</vector>

@@ -1,13 +1,43 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  系统启动屏图标（Android 12+ 的 windowSplashScreenAnimatedIcon）。
+  自带蓝色渐变底，因此放在浅色(#F8F9FC)或深色(#101216)启动背景上都清晰。
+  图形与桌面图标一致：圆环 + 水波。
+-->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- 圆角方形底 -->
+    <path android:pathData="M26,8 L82,8 Q100,8 100,26 L100,82 Q100,100 82,100 L26,100 Q8,100 8,82 L8,26 Q8,8 26,8 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="0"
+                android:startY="0"
+                android:endX="108"
+                android:endY="108"
+                android:type="linear">
+                <item android:offset="0" android:color="#FF5B7BFF" />
+                <item android:offset="1" android:color="#FF3450D8" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- 圆环 -->
     <path
-        android:fillColor="#4D6BFE"
-        android:pathData="M27,27h39c9.94,0 18,8.06 18,18v15c0,9.94 -8.06,18 -18,18h-22l-17,12v-12c-5.73,-3.21 -9,-9.34 -9,-16.5v-16.5c0,-9.94 9,-18 18,-18z" />
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="7"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M78,54 A24,24 0 1,1 30,54 A24,24 0 1,1 78,54 Z" />
+    <!-- 水波 -->
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M38,47h32v5h-32zM38,59h23v5h-23z" />
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M40,54 C44.667,59.333 49.333,59.333 54,54 C58.667,48.667 63.333,48.667 68,54" />
 </vector>

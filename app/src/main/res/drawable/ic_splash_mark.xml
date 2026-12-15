@@ -1,13 +1,25 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  启动动画中的品牌标记：与桌面图标同一图形（圆环 + 水波），白色描边。
+  放在品牌色圆形背景上显示。
+-->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M27,27h39c9.94,0 18,8.06 18,18v15c0,9.94 -8.06,18 -18,18h-22l-17,12v-12c-5.73,-3.21 -9,-9.34 -9,-16.5v-16.5c0,-9.94 9,-18 18,-18z" />
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="7"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M84,54 A30,30 0 1,1 24,54 A30,30 0 1,1 84,54 Z" />
     <path
-        android:fillColor="#4D6BFE"
-        android:pathData="M38,47h32v5h-32zM38,59h23v5h-23z" />
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M38,54 C43.333,60.667 48.667,60.667 54,54 C59.333,47.333 64.667,47.333 70,54" />
 </vector>
