@@ -84,6 +84,8 @@ import com.lanyan.chat.data.model.ReasoningParams
 import com.lanyan.chat.data.model.ReasoningStyle
 import com.lanyan.chat.data.model.ThemeMode
 import com.lanyan.chat.data.model.ThemeStyle
+import com.lanyan.chat.ui.theme.LocalAppStyle
+import com.lanyan.chat.ui.theme.SettingsStyle
 import com.lanyan.chat.ui.theme.customThemeTemplate
 import com.lanyan.chat.ui.theme.parseCustomTheme
 import com.lanyan.chat.ui.MainUiState
@@ -118,6 +120,7 @@ fun SettingsScreen(
     onDismissUpdate: () -> Unit,
     onDismissNotice: () -> Unit,
 ) {
+    val appStyle = LocalAppStyle.current
     val loadedSettings = state.settings
     var form by remember {
         mutableStateOf(
@@ -284,13 +287,13 @@ fun SettingsScreen(
                                 model = File(backgroundPath),
                                 contentDescription = "聊天背景",
                                 contentScale = ContentScale.Crop,
-                                modifier = Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)),
+                                modifier = Modifier.size(48.dp).clip(RoundedCornerShape(appStyle.radiusSmall)),
                             )
                         } else {
                             Box(
                                 modifier = Modifier
                                     .size(48.dp)
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(RoundedCornerShape(appStyle.radiusSmall))
                                     .background(MaterialTheme.colorScheme.surfaceVariant),
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -576,7 +579,7 @@ fun SettingsScreen(
 
                 SettingsSection(
                     title = "关于",
-                    description = "当前版本 v1.10.1 · 开源地址 github.com/hailuo2456/LanYan",
+                    description = "当前版本 v1.11.0 · 开源地址 github.com/hailuo2456/LanYan",
                 ) {
                     OutlinedButton(
                         onClick = onCheckUpdate,
@@ -761,7 +764,7 @@ fun SettingsScreen(
             text = {
                 Column {
                     Text(
-                        "粘贴主题 JSON（字段见使用手册）。颜色用 #RRGGBB 或 #AARRGGBB。",
+                        "粘贴主题 JSON（字段见使用手册）。可改配色、cornerRadius 圆角、sidebarStyle 侧边栏、settingsStyle 设置页风格；颜色用 #RRGGBB 或 #AARRGGBB。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -906,6 +909,35 @@ private fun ExportConversationDialog(
 
 @Composable
 private fun SettingsSection(title: String, description: String, content: @Composable () -> Unit) {
+    val appStyle = LocalAppStyle.current
+    if (appStyle.settingsStyle == SettingsStyle.GROUPED) {
+        // 分组风格：小标题在卡片外，卡片内只放内容
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 6.dp, bottom = 6.dp),
+            )
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            ) {
+                Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+                    if (description.isNotBlank()) {
+                        Text(
+                            description,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(bottom = 12.dp),
+                        )
+                    }
+                    content()
+                }
+            }
+        }
+        return
+    }
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),

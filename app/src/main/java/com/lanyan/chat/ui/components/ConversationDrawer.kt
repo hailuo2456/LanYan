@@ -58,6 +58,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import com.lanyan.chat.data.local.ConversationEntity
+import com.lanyan.chat.ui.theme.AppStyle
+import com.lanyan.chat.ui.theme.LocalAppStyle
+import com.lanyan.chat.ui.theme.SidebarStyle
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 
 @Composable
 fun ConversationDrawer(
@@ -81,63 +87,102 @@ fun ConversationDrawer(
     var configuringId by remember { mutableStateOf<String?>(null) }
     var viewingOutline by remember { mutableStateOf<ConversationEntity?>(null) }
     val filtered = conversations.filter { it.title.contains(query, ignoreCase = true) }
+    val appStyle = LocalAppStyle.current
+    val deepSeekSidebar = appStyle.sidebarStyle == SidebarStyle.DEEPSEEK
+    val grouped = if (deepSeekSidebar) groupByDate(filtered) else emptyList()
 
-    Surface(modifier = modifier.fillMaxHeight(), color = MaterialTheme.colorScheme.surface) {
+    Surface(
+        modifier = modifier.fillMaxHeight(),
+        color = if (deepSeekSidebar) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.surface,
+    ) {
         Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 18.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 8.dp)) {
-                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.width(10.dp))
-                Text("澜言", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            }
-            Spacer(Modifier.height(22.dp))
-            Button(onClick = onNewChat, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
-                Icon(Icons.Rounded.Add, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text("开启新对话")
-            }
-            Spacer(Modifier.height(14.dp))
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                placeholder = { Text("搜索历史会话") },
-                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(14.dp))
-            Text(
-                "最近对话",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            )
-            LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                items(filtered, key = { it.id }) { conversation ->
-                    var menuOpen by remember { mutableStateOf(false) }
-                    NavigationDrawerItem(
-                        label = { Text(conversation.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        selected = selectedId == conversation.id,
-                        onClick = { onSelect(conversation.id) },
-                        icon = null,
-                        badge = {
-                            Box {
-                                IconButton(onClick = { menuOpen = true }) {
-                                    Icon(Icons.Rounded.MoreVert, contentDescription = "会话操作")
-                                }
-                                ConversationItemMenu(
-                                    expanded = menuOpen,
-                                    showConfigure = !conversation.isGroup,
-                                    onDismiss = { menuOpen = false },
-                                    onConfigure = { menuOpen = false; configuringId = conversation.id },
-                                    onOutline = { menuOpen = false; viewingOutline = conversation },
-                                    onRename = { menuOpen = false; renaming = conversation },
-                                    onDelete = { menuOpen = false; deleting = conversation },
-                                )
-                            }
-                        },
-                        shape = RoundedCornerShape(10.dp),
+            if (!deepSeekSidebar) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 8.dp)) {
+                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(10.dp))
+                    Text("澜言", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                }
+                Spacer(Modifier.height(22.dp))
+                Button(
+                    onClick = onNewChat,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(appStyle.radiusMedium),
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("开启新对话")
+                }
+                Spacer(Modifier.height(14.dp))
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text("搜索历史会话") },
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(appStyle.radiusMedium),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    "最近对话",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                )
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        placeholder = { Text("搜索对话内容") },
+                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(appStyle.radiusLarge),
+                        modifier = Modifier.weight(1f),
                     )
+                    IconButton(onClick = onNewChat) {
+                        Icon(Icons.Rounded.Add, contentDescription = "开启新对话")
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+            LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                if (deepSeekSidebar) {
+                    grouped.forEach { (label, list) ->
+                        item(key = "header-$label") {
+                            Text(
+                                label,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            )
+                        }
+                        items(list, key = { it.id }) { conversation ->
+                            ConversationRow(
+                                conversation = conversation,
+                                selected = selectedId == conversation.id,
+                                appStyle = appStyle,
+                                onSelect = onSelect,
+                                onConfigure = { configuringId = it },
+                                onOutline = { viewingOutline = it },
+                                onRename = { renaming = it },
+                                onDelete = { deleting = it },
+                            )
+                        }
+                    }
+                } else {
+                    items(filtered, key = { it.id }) { conversation ->
+                        ConversationRow(
+                            conversation = conversation,
+                            selected = selectedId == conversation.id,
+                            appStyle = appStyle,
+                            onSelect = onSelect,
+                            onConfigure = { configuringId = it },
+                            onOutline = { viewingOutline = it },
+                            onRename = { renaming = it },
+                            onDelete = { deleting = it },
+                        )
+                    }
                 }
                 if (filtered.isEmpty()) {
                     item {
@@ -306,6 +351,65 @@ private fun splitForDisplay(text: String, chunkSize: Int = 3000): List<String> {
 }
 
 @Composable
+private fun ConversationRow(
+    conversation: ConversationEntity,
+    selected: Boolean,
+    appStyle: AppStyle,
+    onSelect: (String) -> Unit,
+    onConfigure: (String) -> Unit,
+    onOutline: (ConversationEntity) -> Unit,
+    onRename: (ConversationEntity) -> Unit,
+    onDelete: (ConversationEntity) -> Unit,
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    NavigationDrawerItem(
+        label = { Text(conversation.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        selected = selected,
+        onClick = { onSelect(conversation.id) },
+        icon = null,
+        badge = {
+            Box {
+                IconButton(onClick = { menuOpen = true }) {
+                    Icon(Icons.Rounded.MoreVert, contentDescription = "会话操作")
+                }
+                ConversationItemMenu(
+                    expanded = menuOpen,
+                    showConfigure = !conversation.isGroup,
+                    onDismiss = { menuOpen = false },
+                    onConfigure = { menuOpen = false; onConfigure(conversation.id) },
+                    onOutline = { menuOpen = false; onOutline(conversation) },
+                    onRename = { menuOpen = false; onRename(conversation) },
+                    onDelete = { menuOpen = false; onDelete(conversation) },
+                )
+            }
+        },
+        shape = RoundedCornerShape(appStyle.radiusSmall),
+    )
+}
+
+/** DeepSeek 风格侧边栏的日期分组。 */
+private fun groupByDate(
+    conversations: List<ConversationEntity>,
+): List<Pair<String, List<ConversationEntity>>> {
+    val today = LocalDate.now()
+    val buckets = LinkedHashMap<String, MutableList<ConversationEntity>>()
+    for (conversation in conversations) {
+        val date = Instant.ofEpochMilli(conversation.updatedAt)
+            .atZone(ZoneId.systemDefault())
+            .toLocalDate()
+        val label = when (today.toEpochDay() - date.toEpochDay()) {
+            0L -> "今天"
+            1L -> "昨天"
+            else -> "更早"
+        }
+        buckets.getOrPut(label) { mutableListOf() }.add(conversation)
+    }
+    return listOf("今天", "昨天", "更早").mapNotNull { label ->
+        buckets[label]?.let { label to it }
+    }
+}
+
+@Composable
 private fun ConversationItemMenu(
     expanded: Boolean,
     showConfigure: Boolean,
@@ -316,6 +420,7 @@ private fun ConversationItemMenu(
     onDelete: () -> Unit,
 ) {
     if (!expanded) return
+    val appStyle = LocalAppStyle.current
     val belowButton = with(LocalDensity.current) { IntOffset(0, 48.dp.roundToPx()) }
     Popup(
         alignment = Alignment.TopEnd,
@@ -325,7 +430,7 @@ private fun ConversationItemMenu(
     ) {
         Surface(
             modifier = Modifier.width(164.dp),
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(appStyle.radiusMedium),
             color = MaterialTheme.colorScheme.surfaceContainer,
             tonalElevation = 3.dp,
             shadowElevation = 6.dp,

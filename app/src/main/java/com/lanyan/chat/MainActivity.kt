@@ -81,8 +81,6 @@ class MainActivity : ComponentActivity() {
                                 onCreateGroup = mainViewModel::createGroup,
                                 onEditMessage = mainViewModel::editUserMessage,
                                 onToggleMemory = mainViewModel::toggleMemoryOverride,
-                                onToggleDeepThink = mainViewModel::toggleDeepThink,
-                                onSmartSearch = mainViewModel::notifySmartSearchUnavailable,
                                 onOpenSettings = { navController.navigate("settings") },
                                 onOpenMemories = { navController.navigate("memories") },
                                 onRegenerateOutline = mainViewModel::regenerateOutline,

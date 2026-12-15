@@ -26,6 +26,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import com.lanyan.chat.ui.theme.LocalAppStyle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -77,9 +78,10 @@ fun MessageContent(content: String, modifier: Modifier = Modifier) {
 @Composable
 private fun CodeBlock(language: String, code: String) {
     val clipboard = LocalClipboardManager.current
+    val appStyle = LocalAppStyle.current
     Surface(
         color = Color(0xFF171B26),
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(appStyle.radiusMedium),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column {
@@ -272,8 +274,9 @@ private fun ListRow(marker: String, level: Int, text: AnnotatedString) {
 private fun MarkdownTable(block: MdBlock.Table) {
     val border = MaterialTheme.colorScheme.outlineVariant
     val weights = remember(block) { columnWeights(block) }
+    val appStyle = LocalAppStyle.current
     Surface(
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(appStyle.radiusSmall),
         color = MaterialTheme.colorScheme.surface,
         border = androidx.compose.foundation.BorderStroke(1.dp, border),
         modifier = Modifier.fillMaxWidth(),

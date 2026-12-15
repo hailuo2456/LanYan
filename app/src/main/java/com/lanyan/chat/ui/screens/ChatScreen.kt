@@ -13,7 +13,6 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.animateScrollBy
@@ -75,7 +74,6 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -104,8 +102,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -123,15 +119,13 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
-import com.lanyan.chat.R
 import com.lanyan.chat.data.local.ConversationEntity
 import com.lanyan.chat.data.local.MessageEntity
 import com.lanyan.chat.data.model.DeliveryStatus
 import com.lanyan.chat.data.model.MessageRole
-import com.lanyan.chat.data.model.ReasoningEffort
-import com.lanyan.chat.data.model.ThemeStyle
 import com.lanyan.chat.domain.SuggestionEngine
 import com.lanyan.chat.ui.MainUiState
+import com.lanyan.chat.ui.theme.LocalAppStyle
 import com.lanyan.chat.ui.components.ChatAvatar
 import com.lanyan.chat.ui.components.ConversationDrawer
 import com.lanyan.chat.ui.components.ConversationSettingsDialog
@@ -160,8 +154,6 @@ fun ChatScreen(
     onCreateGroup: (List<String>) -> Unit,
     onEditMessage: (String, String) -> Unit,
     onToggleMemory: () -> Unit,
-    onToggleDeepThink: () -> Unit,
-    onSmartSearch: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenMemories: () -> Unit,
     onRegenerateOutline: (String) -> Unit,
@@ -169,6 +161,7 @@ fun ChatScreen(
     onRefreshSuggestions: () -> Unit,
     onDismissNotice: () -> Unit,
 ) {
+    val appStyle = LocalAppStyle.current
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val expanded = maxWidth >= 840.dp
         if (expanded) {
@@ -186,7 +179,7 @@ fun ChatScreen(
                     onOpenSettings = onOpenSettings,
                     onOpenMemories = onOpenMemories,
                     onRegenerateOutline = onRegenerateOutline,
-                    modifier = Modifier.width(300.dp),
+                    modifier = Modifier.width(appStyle.sidebarWidth.dp),
                 )
                 ChatContent(
                     state = state,
@@ -204,8 +197,6 @@ fun ChatScreen(
                     onCreateGroup = onCreateGroup,
                     onEditMessage = onEditMessage,
                     onToggleMemory = onToggleMemory,
-                    onToggleDeepThink = onToggleDeepThink,
-                    onSmartSearch = onSmartSearch,
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                 )
             }
@@ -221,7 +212,7 @@ fun ChatScreen(
             ModalNavigationDrawer(
                 drawerState = drawerState,
                 drawerContent = {
-                    ModalDrawerSheet(modifier = Modifier.width(310.dp)) {
+                    ModalDrawerSheet(modifier = Modifier.width(appStyle.sidebarWidth.dp)) {
                         ConversationDrawer(
                             conversations = state.conversations,
                             selectedId = state.currentConversationId,
@@ -259,8 +250,6 @@ fun ChatScreen(
                     onCreateGroup = onCreateGroup,
                     onEditMessage = onEditMessage,
                     onToggleMemory = onToggleMemory,
-                    onToggleDeepThink = onToggleDeepThink,
-                    onSmartSearch = onSmartSearch,
                 )
             }
         }
@@ -285,8 +274,6 @@ private fun ChatContent(
     onCreateGroup: (List<String>) -> Unit,
     onEditMessage: (String, String) -> Unit,
     onToggleMemory: () -> Unit,
-    onToggleDeepThink: () -> Unit,
-    onSmartSearch: () -> Unit,
     modifier: Modifier = Modifier,
     onMenu: () -> Unit = {},
 ) {
@@ -537,10 +524,6 @@ private fun ChatContent(
                     input = ""
                 },
                 onToggleMemory = onToggleMemory,
-                deepSeekTheme = state.settings.themeStyle == ThemeStyle.DEEPSEEK,
-                deepThinkEnabled = activeProfile?.reasoningEffort != ReasoningEffort.DEFAULT,
-                onToggleDeepThink = onToggleDeepThink,
-                onSmartSearch = onSmartSearch,
                 transparentBackground = !backgroundPath.isNullOrBlank(),
                 onSend = {
                     val editing = editingMessage
@@ -577,7 +560,6 @@ private fun ChatContent(
                     },
                     groupModeEnabled = state.settings.groupModeEnabled && state.currentConversationId == null,
                     suggestionsEnabled = state.settings.suggestionsEnabled,
-                    deepSeekTheme = state.settings.themeStyle == ThemeStyle.DEEPSEEK,
                     onCreateGroup = { showGroupCreate = true },
                 )
             } else {
@@ -752,42 +734,28 @@ private fun EmptyChat(
     onOpenSettings: (() -> Unit)?,
     groupModeEnabled: Boolean,
     suggestionsEnabled: Boolean,
-    deepSeekTheme: Boolean,
     onCreateGroup: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     LaunchedEffect(Unit) { onEnsureSuggestions() }
     var showInfo by remember { mutableStateOf(false) }
+    val appStyle = LocalAppStyle.current
     Column(
         modifier = modifier.padding(horizontal = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        if (deepSeekTheme) {
-            // DeepSeek 风格首页：蓝色标记 + 问候语
-            Image(
-                painter = painterResource(R.drawable.ic_splash_mark),
-                contentDescription = null,
-                colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.primary),
-                modifier = Modifier.size(64.dp),
-            )
-            Spacer(Modifier.height(20.dp))
-            Text(
-                "你好，让我们开始聊天吧",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.SemiBold,
-            )
-        } else {
-            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.size(64.dp)) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(Icons.Rounded.AutoAwesome, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(30.dp))
-                }
+        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.size(64.dp)) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(Icons.Rounded.AutoAwesome, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(30.dp))
             }
-            Spacer(Modifier.height(20.dp))
-            Text("今天想聊点什么？", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+        }
+        Spacer(Modifier.height(20.dp))
+        Text(appStyle.welcomeTitle, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+        if (appStyle.welcomeSubtitle.isNotBlank()) {
             Spacer(Modifier.height(8.dp))
             Text(
-                "我可以回答问题、协助创作，也会记住你允许保留的偏好。",
+                appStyle.welcomeSubtitle,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
             )
@@ -795,7 +763,7 @@ private fun EmptyChat(
         Spacer(Modifier.height(18.dp))
         if (onOpenSettings != null) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedButton(onClick = onOpenSettings, shape = RoundedCornerShape(20.dp)) {
+                OutlinedButton(onClick = onOpenSettings, shape = RoundedCornerShape(appStyle.radiusXLarge)) {
                     Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("提示词与头像")
@@ -820,7 +788,7 @@ private fun EmptyChat(
         }
         if (groupModeEnabled) {
             Spacer(Modifier.height(10.dp))
-            OutlinedButton(onClick = onCreateGroup, shape = RoundedCornerShape(20.dp)) {
+            OutlinedButton(onClick = onCreateGroup, shape = RoundedCornerShape(appStyle.radiusXLarge)) {
                 Icon(Icons.Rounded.Groups, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("群组模式（Beta）")
@@ -832,7 +800,7 @@ private fun EmptyChat(
             Spacer(Modifier.height(24.dp))
             (suggestions.ifEmpty { SuggestionEngine.FALLBACK }).forEach { suggestion ->
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(appStyle.radiusLarge),
                     color = MaterialTheme.colorScheme.surface,
                     border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier.widthIn(max = 520.dp).fillMaxWidth().clickable { onSuggestion(suggestion) },
@@ -872,6 +840,7 @@ private fun MessageItem(
 ) {
     val clipboard = LocalClipboardManager.current
     val isUser = message.role == MessageRole.USER
+    val appStyle = LocalAppStyle.current
     var actionsVisible by remember(message.id) { mutableStateOf(false) }
     val imageFiles = remember(message.imagePaths) {
         message.imagePaths.split('\n').filter { it.isNotBlank() }.map { File(it) }
@@ -888,7 +857,12 @@ private fun MessageItem(
                 Column(horizontalAlignment = Alignment.End, modifier = Modifier.weight(1f)) {
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceVariant,
-                        shape = RoundedCornerShape(18.dp, 18.dp, 4.dp, 18.dp),
+                        shape = RoundedCornerShape(
+                            topStart = appStyle.radiusLarge,
+                            topEnd = appStyle.radiusLarge,
+                            bottomStart = appStyle.radiusTiny,
+                            bottomEnd = appStyle.radiusLarge,
+                        ),
                         modifier = Modifier.widthIn(max = bubbleMaxWidth).clickable { actionsVisible = !actionsVisible },
                     ) {
                     Column(
@@ -913,7 +887,7 @@ private fun MessageItem(
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier
                                             .size(150.dp)
-                                            .clip(RoundedCornerShape(12.dp))
+                                            .clip(RoundedCornerShape(appStyle.radiusMedium))
                                             .clickable { viewingImage = file },
                                     )
                                 }
@@ -923,7 +897,7 @@ private fun MessageItem(
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 attachmentFiles.forEach { file ->
                                     Surface(
-                                        shape = RoundedCornerShape(8.dp),
+                                        shape = RoundedCornerShape(appStyle.radiusSmall),
                                         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f),
                                     ) {
                                         Row(
@@ -1075,12 +1049,13 @@ private fun ReasoningBlock(
         else -> "已思考"
     }
     val accent = MaterialTheme.colorScheme.primary.copy(alpha = 0.75f)
+    val appStyle = LocalAppStyle.current
 
     Column(modifier = Modifier.padding(bottom = 4.dp)) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
+                .clip(RoundedCornerShape(appStyle.radiusSmall))
                 .clickable {
                     userToggled = true
                     expanded = !expanded
@@ -1112,7 +1087,7 @@ private fun ReasoningBlock(
         }
         AnimatedVisibility(visible = expanded, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
             Surface(
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(appStyle.radiusSmall),
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
             ) {
@@ -1241,14 +1216,11 @@ private fun ChatInput(
     editing: Boolean,
     onCancelEdit: () -> Unit,
     onToggleMemory: () -> Unit,
-    deepSeekTheme: Boolean = false,
-    deepThinkEnabled: Boolean = false,
-    onToggleDeepThink: () -> Unit,
-    onSmartSearch: () -> Unit,
     transparentBackground: Boolean,
     onSend: () -> Unit,
     onStop: () -> Unit,
 ) {
+    val appStyle = LocalAppStyle.current
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1268,7 +1240,12 @@ private fun ChatInput(
                 Column {
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceVariant,
-                        shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 8.dp, bottomEnd = 8.dp),
+                        shape = RoundedCornerShape(
+                            topStart = appStyle.radiusLarge,
+                            topEnd = appStyle.radiusLarge,
+                            bottomStart = appStyle.radiusSmall,
+                            bottomEnd = appStyle.radiusSmall,
+                        ),
                         modifier = Modifier.widthIn(max = 820.dp).fillMaxWidth(),
                     ) {
                         Row(
@@ -1304,7 +1281,7 @@ private fun ChatInput(
                                 model = uri,
                                 contentDescription = "待发送图片",
                                 contentScale = ContentScale.Crop,
-                                modifier = Modifier.size(64.dp).clip(RoundedCornerShape(10.dp)),
+                                modifier = Modifier.size(64.dp).clip(RoundedCornerShape(appStyle.radiusSmall)),
                             )
                             IconButton(
                                 onClick = { onRemoveImage(uri) },
@@ -1326,7 +1303,7 @@ private fun ChatInput(
             val canSend = sending || value.isNotBlank() || pendingImages.isNotEmpty() || pendingFileCount > 0
             // 输入框卡片：文字在上，长期记忆与发送等操作放在卡片内部下方
             Surface(
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(appStyle.radiusXXLarge),
                 color = Color.Transparent,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier.widthIn(max = 820.dp).fillMaxWidth(),
@@ -1362,23 +1339,6 @@ private fun ChatInput(
                         },
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    if (deepSeekTheme && !editing) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            FilterChip(
-                                selected = deepThinkEnabled,
-                                onClick = onToggleDeepThink,
-                                label = { Text("深度思考") },
-                            )
-                            FilterChip(
-                                selected = false,
-                                onClick = onSmartSearch,
-                                label = { Text("智能搜索") },
-                            )
-                        }
-                    }
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -1411,7 +1371,7 @@ private fun ChatInput(
                             exit = fadeOut() + scaleOut(targetScale = 0.9f),
                         ) {
                             Surface(
-                                shape = RoundedCornerShape(16.dp),
+                                shape = RoundedCornerShape(appStyle.radiusLarge),
                                 color = if (memoryEnabled) {
                                     MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.92f)
                                 } else {

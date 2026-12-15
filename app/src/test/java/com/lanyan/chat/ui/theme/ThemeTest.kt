@@ -76,4 +76,79 @@ class ThemeTest {
         assertEquals(Color(0xFF000000), scheme.background)
         assertEquals(Color(0xFF111111), scheme.surface)
     }
+
+    @Test
+    fun `custom theme controls corner radius sidebar and settings style`() {
+        val json = """
+            {
+              "name": "扁平",
+              "dark": true,
+              "cornerRadius": 4,
+              "sidebarStyle": "deepseek",
+              "settingsStyle": "grouped",
+              "sidebarWidth": 340,
+              "welcomeTitle": "欢迎",
+              "welcomeSubtitle": ""
+            }
+        """.trimIndent()
+        val theme = parseCustomTheme(json)
+        assertNotNull(theme)
+        val style = theme!!.toAppStyle()
+        assertEquals(4, style.cornerRadius)
+        assertEquals(SidebarStyle.DEEPSEEK, style.sidebarStyle)
+        assertEquals(SettingsStyle.GROUPED, style.settingsStyle)
+        assertEquals(340, style.sidebarWidth)
+        assertEquals("欢迎", style.welcomeTitle)
+        assertEquals("", style.welcomeSubtitle)
+    }
+
+    @Test
+    fun `default style matches original layout`() {
+        val style = CustomTheme().toAppStyle()
+        assertEquals(12, style.cornerRadius)
+        assertEquals(SidebarStyle.DEFAULT, style.sidebarStyle)
+        assertEquals(SettingsStyle.CARDS, style.settingsStyle)
+        assertEquals(300, style.sidebarWidth)
+    }
+
+    @Test
+    fun `radius scale grows with corner radius`() {
+        val small = AppStyle(cornerRadius = 8)
+        val large = AppStyle(cornerRadius = 20)
+        assertTrue(small.radiusMedium < large.radiusMedium)
+        assertEquals(8f, small.radiusMedium.value)
+        assertEquals(20f, large.radiusMedium.value)
+        assertEquals(4f, small.radiusSmall.value)
+        assertEquals(2f, small.radiusTiny.value)
+        assertEquals(32f, large.radiusXXLarge.value)
+    }
+
+    @Test
+    fun `deepseek preset uses grouped settings and date sidebar`() {
+        val style = DeepSeekDark.toAppStyle()
+        assertEquals(SidebarStyle.DEEPSEEK, style.sidebarStyle)
+        assertEquals(SettingsStyle.GROUPED, style.settingsStyle)
+        assertEquals(14, style.cornerRadius)
+        assertEquals("你好，让我们开始聊天吧", style.welcomeTitle)
+    }
+
+    @Test
+    fun `full color roles are replaceable`() {
+        val theme = CustomTheme(
+            dark = true,
+            surfaceContainer = "#123456",
+            surfaceContainerHigh = "#223456",
+            outlineVariant = "#334455",
+        )
+        val scheme = schemeFrom(theme)
+        assertEquals(Color(0xFF123456), scheme.surfaceContainer)
+        assertEquals(Color(0xFF223456), scheme.surfaceContainerHigh)
+        assertEquals(Color(0xFF334455), scheme.outlineVariant)
+    }
+
+    @Test
+    fun `sidebar width is clamped to a usable range`() {
+        assertEquals(240, CustomTheme(sidebarWidth = 10).toAppStyle().sidebarWidth)
+        assertEquals(420, CustomTheme(sidebarWidth = 9999).toAppStyle().sidebarWidth)
+    }
 }
