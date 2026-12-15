@@ -51,7 +51,11 @@ class MainActivity : ComponentActivity() {
                         isAppearanceLightNavigationBars = !darkTheme
                 }
             }
-            LanYanTheme(themeMode = state.settings.themeMode) {
+            LanYanTheme(
+                themeMode = state.settings.themeMode,
+                themeStyle = state.settings.themeStyle,
+                customThemeJson = state.settings.customThemeJson,
+            ) {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     NavHost(
                         navController = navController,
@@ -77,8 +81,11 @@ class MainActivity : ComponentActivity() {
                                 onCreateGroup = mainViewModel::createGroup,
                                 onEditMessage = mainViewModel::editUserMessage,
                                 onToggleMemory = mainViewModel::toggleMemoryOverride,
+                                onToggleDeepThink = mainViewModel::toggleDeepThink,
+                                onSmartSearch = mainViewModel::notifySmartSearchUnavailable,
                                 onOpenSettings = { navController.navigate("settings") },
                                 onOpenMemories = { navController.navigate("memories") },
+                                onRegenerateOutline = mainViewModel::regenerateOutline,
                                 onEnsureSuggestions = mainViewModel::ensureSuggestions,
                                 onRefreshSuggestions = mainViewModel::refreshSuggestions,
                                 onDismissNotice = mainViewModel::dismissNotice,
@@ -91,6 +98,9 @@ class MainActivity : ComponentActivity() {
                                 onSave = mainViewModel::saveSettings,
                                 onTest = mainViewModel::testConnection,
                                         onThemeChange = mainViewModel::setThemeMode,
+                                        onThemeStyleChange = mainViewModel::setThemeStyle,
+                                        onCustomThemeChange = mainViewModel::setCustomThemeJson,
+                                        onOpenMemories = { navController.navigate("memories") },
                                         onGroupModeChange = mainViewModel::setGroupMode,
                                         onExportConversation = mainViewModel::exportConversation,
                                         onImportChat = mainViewModel::importChatArchive,

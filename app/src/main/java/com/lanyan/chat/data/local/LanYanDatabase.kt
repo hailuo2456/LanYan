@@ -7,7 +7,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [ConversationEntity::class, MessageEntity::class, MemoryEntity::class],
-    version = 7,
+    version = 8,
     exportSchema = true,
 )
 abstract class LanYanDatabase : RoomDatabase() {
@@ -56,6 +56,13 @@ abstract class LanYanDatabase : RoomDatabase() {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE messages ADD COLUMN reasoning TEXT NOT NULL DEFAULT ''")
                 db.execSQL("ALTER TABLE messages ADD COLUMN reasoningMillis INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE conversations ADD COLUMN transcript TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE conversations ADD COLUMN outlinePrompt TEXT NOT NULL DEFAULT ''")
             }
         }
     }

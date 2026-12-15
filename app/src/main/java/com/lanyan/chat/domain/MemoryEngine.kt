@@ -36,7 +36,10 @@ class MemoryEngine(
                     append("\n- [").append(memory.category.label).append("] ").append(memory.content)
                 }
             }
-            if (conversation.summary.isNotBlank()) {
+            if (conversation.outlinePrompt.isNotBlank()) {
+                // 长会话：注入大纲 + 原文转录节选（用户可在「会话大纲」里检查这段提示词）
+                append("\n\n").append(conversation.outlinePrompt)
+            } else if (conversation.summary.isNotBlank()) {
                 append("\n\n当前会话较早内容的摘要：\n").append(conversation.summary)
             }
         }
@@ -82,7 +85,7 @@ class MemoryEngine(
                 )
             },
             memoryIds = relevantMemories.map { it.id },
-            usedSummary = conversation.summary.isNotBlank(),
+            usedSummary = conversation.summary.isNotBlank() || conversation.outlinePrompt.isNotBlank(),
         )
     }
 

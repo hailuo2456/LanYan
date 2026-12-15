@@ -1,0 +1,130 @@
+package com.lanyan.chat.domain
+
+import com.lanyan.chat.data.local.MessageEntity
+import com.lanyan.chat.data.model.ApiSettings
+import com.lanyan.chat.data.model.DeliveryStatus
+import com.lanyan.chat.data.model.MessageRole
+import com.lanyan.chat.data.repository.ChatRepository
+import com.lanyan.chat.data.repository.MemoryRepository
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * 长会话大纲机制：
+ * 用户消息超过 30 轮时自动生成大纲、原文转录与注入系统提示词的提示词。
+ */
+class OutlineGenerationTest {
+    private val conversationDao = FakeConversationDao()
+    private val messageDao = FakeMessageDao()
+    private val memoryDao = FakeMemoryDao()
+    private val gateway = FakeModelGateway(reply = "# 大纲\n- 要点一")
+    private val chatRepository = ChatRepository(conversationDao, messageDao)
+    private val memoryRepository = MemoryRepository(memoryDao)
+    private val consolidator = MemoryConsolidator(memoryRepository, chatRepository, gateway)
+
+    private fun addRounds(rounds: Int) {
+        repeat(rounds) { index ->
+            messageDao.rows += MessageEntity(
+                id = "u$index",
+                conversationId = "c1",
+                role = MessageRole.USER,
+                content = "用户问题 $index",
+                createdAt = index * 2L,
+            )
+            messageDao.rows += MessageEntity(
+                id = "a$index",
+                conversationId = "c1",
+                role = MessageRole.ASSISTANT,
+                content = "助手回答 $index",
+                createdAt = index * 2L + 1,
+            )
+        }
+    }
+
+    private suspend fun prepareConversation() {
+        conversationDao.upsert(
+            com.lanyan.chat.data.local.ConversationEntity(id = "c1", title = "长对话"),
+        )
+    }
+
+    @Test
+    fun `short conversation does not trigger outline`() = runTest {
+        prepareConversation()
+        addRounds(30) // 30 轮：未超过阈值
+
+        val generated = consolidator.generateOutlineIfNeeded("c1", ApiSettings())
+
+        assertFalse(generated)
+        assertTrue("不应调用模型", gateway.calls.isEmpty())
+        assertEquals("", conversationDao.get("c1")!!.summary)
+    }
+
+    @Test
+    fun `conversation over 30 rounds generates outline transcript and prompt`() = runTest {
+        prepareConversation()
+        addRounds(31)
+
+        val generated = consolidator.generateOutlineIfNeeded("c1", ApiSettings())
+
+        assertTrue(generated)
+        val conversation = conversationDao.get("c1")!!
+        assertEquals("# 大纲\n- 要点一", conversation.summary)
+        assertTrue("原文转录应包含全部对话", conversation.transcript.contains("用户：用户问题 0"))
+        assertTrue(conversation.transcript.contains("助手：助手回答 30"))
+        assertTrue("提示词应包含大纲", conversation.outlinePrompt.contains("【本会话上下文大纲】"))
+        assertTrue(conversation.outlinePrompt.contains("【原文转录（节选）】"))
+        // 折叠掉大部分消息，保留最近 4 条原文
+        assertEquals(62 - 4, conversation.summarizedMessageCount)
+    }
+
+    @Test
+    fun `force regenerates even below threshold`() = runTest {
+        prepareConversation()
+        addRounds(3)
+
+        val generated = consolidator.generateOutlineIfNeeded("c1", ApiSettings(), force = true)
+
+        assertTrue(generated)
+        assertTrue(conversationDao.get("c1")!!.summary.isNotBlank())
+    }
+
+    @Test
+    fun `does not regenerate before refresh interval`() = runTest {
+        prepareConversation()
+        addRounds(31)
+        assertTrue(consolidator.generateOutlineIfNeeded("c1", ApiSettings()))
+        val callsAfterFirst = gateway.calls.size
+
+        // 没有新增消息，第二次不应再请求模型
+        assertFalse(consolidator.generateOutlineIfNeeded("c1", ApiSettings()))
+        assertEquals(callsAfterFirst, gateway.calls.size)
+    }
+
+    @Test
+    fun `transcript uses placeholders for image and attachment messages`() = runTest {
+        val messages = listOf(
+            MessageEntity(
+                id = "m1", conversationId = "c1", role = MessageRole.USER,
+                content = "", imagePaths = "/tmp/a.jpg", createdAt = 1,
+            ),
+            MessageEntity(
+                id = "m2", conversationId = "c1", role = MessageRole.USER,
+                content = "", attachmentPaths = "/tmp/b.txt", createdAt = 2,
+            ),
+        )
+        val transcript = consolidator.buildTranscript(messages)
+        assertTrue(transcript.contains("用户：（图片）"))
+        assertTrue(transcript.contains("用户：（附件）"))
+    }
+
+    @Test
+    fun `outline prompt contains both outline and transcript note`() = runTest {
+        val prompt = consolidator.buildOutlinePrompt("# 标题\n- 要点", "用户：你好")
+        assertTrue(prompt.contains("# 标题"))
+        assertTrue(prompt.contains("用户：你好"))
+        assertTrue(prompt.contains("优先依据大纲"))
+    }
+}

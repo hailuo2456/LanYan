@@ -86,6 +86,26 @@ class ChatRepository(
         }
     }
 
+    /** 写入会话大纲、原文转录与注入系统提示词的上下文提示词。 */
+    suspend fun updateOutline(
+        id: String,
+        outline: String,
+        transcript: String,
+        outlinePrompt: String,
+        messageCount: Int,
+    ) {
+        conversationDao.get(id)?.let {
+            conversationDao.update(
+                it.copy(
+                    summary = outline,
+                    transcript = transcript,
+                    outlinePrompt = outlinePrompt,
+                    summarizedMessageCount = messageCount,
+                ),
+            )
+        }
+    }
+
     suspend fun clearSummary(id: String) = conversationDao.clearSummary(id)
 
     companion object {

@@ -10,15 +10,20 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.MoreVert
@@ -35,10 +40,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -66,12 +74,14 @@ fun ConversationDrawer(
     onSavePrompt: (String, String) -> Unit,
     onOpenSettings: () -> Unit,
     onOpenMemories: () -> Unit,
+    onRegenerateOutline: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var query by remember { mutableStateOf("") }
     var renaming by remember { mutableStateOf<ConversationEntity?>(null) }
     var deleting by remember { mutableStateOf<ConversationEntity?>(null) }
     var configuringId by remember { mutableStateOf<String?>(null) }
+    var viewingOutline by remember { mutableStateOf<ConversationEntity?>(null) }
     val filtered = conversations.filter { it.title.contains(query, ignoreCase = true) }
 
     Surface(modifier = modifier.fillMaxHeight(), color = MaterialTheme.colorScheme.surface) {
@@ -122,6 +132,7 @@ fun ConversationDrawer(
                                     showConfigure = !conversation.isGroup,
                                     onDismiss = { menuOpen = false },
                                     onConfigure = { menuOpen = false; configuringId = conversation.id },
+                                    onOutline = { menuOpen = false; viewingOutline = conversation },
                                     onRename = { menuOpen = false; renaming = conversation },
                                     onDelete = { menuOpen = false; deleting = conversation },
                                 )
@@ -143,20 +154,12 @@ fun ConversationDrawer(
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Row(
-                modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenMemories).padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Icons.Rounded.Memory, contentDescription = null)
-                Spacer(Modifier.width(14.dp))
-                Text("记忆中心", modifier = Modifier.weight(1f))
-            }
-            Row(
                 modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenSettings).padding(14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(Icons.Rounded.Settings, contentDescription = null)
                 Spacer(Modifier.width(14.dp))
-                Text("模型与偏好设置", modifier = Modifier.weight(1f))
+                Text("设置", modifier = Modifier.weight(1f))
             }
         }
     }
@@ -198,6 +201,80 @@ fun ConversationDrawer(
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("取消") } },
         )
     }
+
+    viewingOutline?.let { snapshot ->
+        // 从最新的 conversations 里取，保证重新生成后内容能实时刷新
+        val conversation = conversations.firstOrNull { it.id == snapshot.id } ?: snapshot
+        ConversationOutlineDialog(
+            conversation = conversation,
+            onDismiss = { viewingOutline = null },
+            onRegenerate = { onRegenerateOutline(conversation.id) },
+        )
+    }
+}
+
+/**
+ * 会话大纲查看器：大纲 / 原文转录 / 提示词 三个页签。
+ *
+ * 普通浏览看「大纲」即可；记不清细节时切到「原文转录」查原文；
+ * 「提示词」是注入系统提示词的那段上下文，供用户检查。
+ */
+@Composable
+private fun ConversationOutlineDialog(
+    conversation: ConversationEntity,
+    onDismiss: () -> Unit,
+    onRegenerate: () -> Unit,
+) {
+    var tab by remember { mutableIntStateOf(0) }
+    val tabs = listOf("大纲", "原文转录", "提示词")
+    val content = when (tab) {
+        0 -> conversation.summary
+        1 -> conversation.transcript
+        else -> conversation.outlinePrompt
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("会话大纲") },
+        text = {
+            Column(modifier = Modifier.heightIn(max = 460.dp)) {
+                TabRow(selectedTabIndex = tab) {
+                    tabs.forEachIndexed { index, label ->
+                        Tab(
+                            selected = tab == index,
+                            onClick = { tab = index },
+                            text = { Text(label) },
+                        )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                if (content.isBlank()) {
+                    Text(
+                        if (tab == 0) {
+                            "对话超过 30 轮后会自动生成大纲、原文转录和提示词；也可以点下方「重新生成」。"
+                        } else {
+                            "暂无内容。"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    SelectionContainer {
+                        Text(
+                            text = content,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState()),
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onRegenerate) { Text("重新生成") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
+    )
 }
 
 @Composable
@@ -206,6 +283,7 @@ private fun ConversationItemMenu(
     showConfigure: Boolean,
     onDismiss: () -> Unit,
     onConfigure: () -> Unit,
+    onOutline: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -232,6 +310,11 @@ private fun ConversationItemMenu(
                         onClick = onConfigure,
                     )
                 }
+                DropdownMenuItem(
+                    text = { Text("会话大纲") },
+                    leadingIcon = { Icon(Icons.Rounded.Description, contentDescription = null) },
+                    onClick = onOutline,
+                )
                 DropdownMenuItem(
                     text = { Text("重命名") },
                     leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },

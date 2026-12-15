@@ -83,6 +83,9 @@ import com.lanyan.chat.data.model.ReasoningEffort
 import com.lanyan.chat.data.model.ReasoningParams
 import com.lanyan.chat.data.model.ReasoningStyle
 import com.lanyan.chat.data.model.ThemeMode
+import com.lanyan.chat.data.model.ThemeStyle
+import com.lanyan.chat.ui.theme.customThemeTemplate
+import com.lanyan.chat.ui.theme.parseCustomTheme
 import com.lanyan.chat.ui.MainUiState
 import com.lanyan.chat.ui.components.AvatarCropDialog
 import com.lanyan.chat.ui.components.ChatAvatar
@@ -101,6 +104,9 @@ fun SettingsScreen(
     onImportBackground: (android.net.Uri) -> Unit,
     onRemoveBackground: () -> Unit,
     onThemeChange: (ThemeMode) -> Unit,
+    onThemeStyleChange: (ThemeStyle) -> Unit,
+    onCustomThemeChange: (String) -> Unit,
+    onOpenMemories: () -> Unit,
     onGroupModeChange: (Boolean) -> Unit,
     onExportConversation: (String) -> Unit,
     onImportChat: (android.net.Uri) -> Unit,
@@ -145,6 +151,9 @@ fun SettingsScreen(
     var pendingCrop by remember { mutableStateOf<Pair<android.net.Uri, Boolean>?>(null) }
     var showExportPicker by remember { mutableStateOf(false) }
     var showDeepseekImport by remember { mutableStateOf(false) }
+    var showAdvanced by remember { mutableStateOf(false) }
+    var showCustomThemeEditor by remember { mutableStateOf(false) }
+    var customThemeDraft by remember { mutableStateOf("") }
     var pendingExportId by remember { mutableStateOf<String?>(null) }
     val importPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) onImportChat(uri)
@@ -233,6 +242,39 @@ fun SettingsScreen(
                                 label = { Text(mode.label) },
                             )
                         }
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Text(
+                        "主题风格",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        ThemeStyle.entries.forEach { style ->
+                            FilterChip(
+                                selected = form.themeStyle == style,
+                                onClick = {
+                                    form = form.copy(themeStyle = style)
+                                    onThemeStyleChange(style)
+                                    if (style == ThemeStyle.CUSTOM) {
+                                        customThemeDraft = form.customThemeJson.ifBlank { customThemeTemplate() }
+                                        showCustomThemeEditor = true
+                                    }
+                                },
+                                label = { Text(style.label) },
+                            )
+                        }
+                    }
+                    if (form.themeStyle == ThemeStyle.CUSTOM) {
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedButton(
+                            onClick = {
+                                customThemeDraft = form.customThemeJson.ifBlank { customThemeTemplate() }
+                                showCustomThemeEditor = true
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text("编辑自定义主题") }
                     }
                     Spacer(Modifier.height(14.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -403,55 +445,6 @@ fun SettingsScreen(
                     )
                 }
 
-                SettingsSection(
-                    title = "实验性功能（Beta）",
-                    description = "仍在测试的能力，行为和界面可能调整，建议先在小范围对话里试用。",
-                ) {
-                    SettingSwitch(
-                        title = "群组模式（Beta）",
-                        subtitle = "把多个对话的智能体拉进同一个群聊，每条消息由所有成员依次回复",
-                        checked = form.groupModeEnabled,
-                        onChange = {
-                            form = form.copy(groupModeEnabled = it)
-                            onGroupModeChange(it)
-                        },
-                    )
-                }
-
-                SettingsSection(
-                    title = "生成参数",
-                    description = "按模型服务能力调整，较大的上下文会消耗更多 Token。「最大输出 Token」太小会导致长回答被截断。",
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("随机性 Temperature", modifier = Modifier.weight(1f))
-                        Text(String.format("%.1f", form.temperature), color = MaterialTheme.colorScheme.primary)
-                    }
-                    Slider(
-                        value = form.temperature.toFloat(),
-                        onValueChange = { form = form.copy(temperature = it.toDouble()) },
-                        valueRange = 0f..2f,
-                        steps = 19,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        OutlinedTextField(
-                            value = form.maxTokens.toString(),
-                            onValueChange = { value -> value.filter(Char::isDigit).toIntOrNull()?.let { form = form.copy(maxTokens = it) } },
-                            label = { Text("最大输出 Token") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            singleLine = true,
-                            modifier = Modifier.weight(1f),
-                        )
-                        OutlinedTextField(
-                            value = form.contextMessages.toString(),
-                            onValueChange = { value -> value.filter(Char::isDigit).toIntOrNull()?.let { form = form.copy(contextMessages = it) } },
-                            label = { Text("近期消息数") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            singleLine = true,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-
                 SettingsSection(title = "Agent 长期记忆", description = "分层保存近期上下文、长期用户记忆和会话摘要，重启后仍然有效。") {
                     SettingSwitch(
                         title = "启用长期记忆",
@@ -466,53 +459,119 @@ fun SettingsScreen(
                         onChange = { form = form.copy(autoOrganizeMemory = it) },
                         enabled = form.memoryEnabled,
                     )
-                }
-
-                SettingsSection(
-                    title = "聊天记录",
-                    description = "把单个对话连同图片、附件打包成一个 zip 存到系统下载目录；也可以从 zip 导入，导入的对话会作为新会话出现，不会覆盖原有记录。",
-                ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-                        OutlinedButton(
-                            onClick = { showExportPicker = true },
-                            enabled = !state.archiving && state.conversations.isNotEmpty(),
-                            modifier = Modifier.weight(1f),
-                        ) { Text("导出对话") }
-                        OutlinedButton(
-                            onClick = { importPicker.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
-                            enabled = !state.archiving,
-                            modifier = Modifier.weight(1f),
-                        ) { Text("导入聊天记录") }
-                    }
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(8.dp))
                     OutlinedButton(
-                        onClick = { showDeepseekImport = true },
-                        enabled = !state.archiving,
+                        onClick = onOpenMemories,
                         modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Icon(Icons.Rounded.Link, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("从 DeepSeek 分享链接导入")
-                    }
-                    if (state.archiving) {
-                        Spacer(Modifier.height(10.dp))
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    }
+                    ) { Text("进入记忆中心") }
                 }
 
                 SettingsSection(
-                    title = "首页",
-                    description = "控制开启新对话时首页显示的内容。关闭推荐后不会再消耗 Token 生成开场问题。",
+                    title = "高级选项",
+                    description = "生成参数、首页推荐、群组模式、聊天记录导入导出。",
                 ) {
-                    SettingSwitch(
-                        title = "显示推荐提问",
-                        subtitle = "首页的三个 AI 推荐问题与「换一批」按钮",
-                        checked = form.suggestionsEnabled,
-                        onChange = {
-                            form = form.copy(suggestionsEnabled = it)
-                            onSuggestionsChange(it)
-                        },
-                    )
+                    OutlinedButton(
+                        onClick = { showAdvanced = !showAdvanced },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text(if (showAdvanced) "收起高级选项" else "展开高级选项") }
+                }
+
+                if (showAdvanced) {
+                    SettingsSection(
+                        title = "实验性功能（Beta）",
+                        description = "仍在测试的能力，行为和界面可能调整，建议先在小范围对话里试用。",
+                    ) {
+                        SettingSwitch(
+                            title = "群组模式（Beta）",
+                            subtitle = "把多个对话的智能体拉进同一个群聊，每条消息由所有成员依次回复",
+                            checked = form.groupModeEnabled,
+                            onChange = {
+                                form = form.copy(groupModeEnabled = it)
+                                onGroupModeChange(it)
+                            },
+                        )
+                    }
+
+                    SettingsSection(
+                        title = "生成参数",
+                        description = "按模型服务能力调整，较大的上下文会消耗更多 Token。「最大输出 Token」太小会导致长回答被截断。",
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("随机性 Temperature", modifier = Modifier.weight(1f))
+                            Text(String.format("%.1f", form.temperature), color = MaterialTheme.colorScheme.primary)
+                        }
+                        Slider(
+                            value = form.temperature.toFloat(),
+                            onValueChange = { form = form.copy(temperature = it.toDouble()) },
+                            valueRange = 0f..2f,
+                            steps = 19,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            OutlinedTextField(
+                                value = form.maxTokens.toString(),
+                                onValueChange = { value -> value.filter(Char::isDigit).toIntOrNull()?.let { form = form.copy(maxTokens = it) } },
+                                label = { Text("最大输出 Token") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                            )
+                            OutlinedTextField(
+                                value = form.contextMessages.toString(),
+                                onValueChange = { value -> value.filter(Char::isDigit).toIntOrNull()?.let { form = form.copy(contextMessages = it) } },
+                                label = { Text("近期消息数") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+
+                    SettingsSection(
+                        title = "聊天记录",
+                        description = "把单个对话连同图片、附件打包成一个 zip 存到系统下载目录；也可以从 zip 导入，导入的对话会作为新会话出现，不会覆盖原有记录。",
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedButton(
+                                onClick = { showExportPicker = true },
+                                enabled = !state.archiving && state.conversations.isNotEmpty(),
+                                modifier = Modifier.weight(1f),
+                            ) { Text("导出对话") }
+                            OutlinedButton(
+                                onClick = { importPicker.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
+                                enabled = !state.archiving,
+                                modifier = Modifier.weight(1f),
+                            ) { Text("导入聊天记录") }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedButton(
+                            onClick = { showDeepseekImport = true },
+                            enabled = !state.archiving,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(Icons.Rounded.Link, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("从 DeepSeek 分享链接导入")
+                        }
+                        if (state.archiving) {
+                            Spacer(Modifier.height(10.dp))
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                    }
+
+                    SettingsSection(
+                        title = "首页",
+                        description = "控制开启新对话时首页显示的内容。关闭推荐后不会再消耗 Token 生成开场问题。",
+                    ) {
+                        SettingSwitch(
+                            title = "显示推荐提问",
+                            subtitle = "首页的三个 AI 推荐问题与「换一批」按钮",
+                            checked = form.suggestionsEnabled,
+                            onChange = {
+                                form = form.copy(suggestionsEnabled = it)
+                                onSuggestionsChange(it)
+                            },
+                        )
+                    }
                 }
 
                 SettingsSection(
@@ -692,6 +751,46 @@ fun SettingsScreen(
                 showDeepseekImport = false
                 onImportDeepseekShare(link)
             },
+        )
+    }
+
+    if (showCustomThemeEditor) {
+        AlertDialog(
+            onDismissRequest = { showCustomThemeEditor = false },
+            title = { Text("自定义主题") },
+            text = {
+                Column {
+                    Text(
+                        "粘贴主题 JSON（字段见使用手册）。颜色用 #RRGGBB 或 #AARRGGBB。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = customThemeDraft,
+                        onValueChange = { customThemeDraft = it },
+                        minLines = 8,
+                        maxLines = 14,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (parseCustomTheme(customThemeDraft) != null) {
+                            onCustomThemeChange(customThemeDraft)
+                            form = form.copy(customThemeJson = customThemeDraft)
+                            showCustomThemeEditor = false
+                        } else {
+                            scope.launch {
+                                snackbarHostState.showSnackbar("主题 JSON 格式不对，请检查后再保存")
+                            }
+                        }
+                    },
+                ) { Text("保存") }
+            },
+            dismissButton = { TextButton(onClick = { showCustomThemeEditor = false }) { Text("取消") } },
         )
     }
 }

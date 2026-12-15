@@ -18,6 +18,10 @@ data class ApiSettings(
     val memoryEnabled: Boolean = true,
     val autoOrganizeMemory: Boolean = true,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    /** 主题风格：澜言默认 / DeepSeek 风格 / 用户自定义。 */
+    val themeStyle: ThemeStyle = ThemeStyle.LANYAN,
+    /** 自定义主题的 JSON（格式见设置页与使用手册）。 */
+    val customThemeJson: String = "",
     val profiles: List<ModelProfile> = emptyList(),
     val activeProfileId: String? = null,
     val groupModeEnabled: Boolean = false,
@@ -112,6 +116,13 @@ enum class ThemeMode(val label: String) {
     SYSTEM("跟随系统"),
     LIGHT("浅色"),
     DARK("深色"),
+}
+
+/** 主题风格。CUSTOM 使用用户粘贴的 JSON 配色。 */
+enum class ThemeStyle(val label: String) {
+    LANYAN("澜言"),
+    DEEPSEEK("DeepSeek"),
+    CUSTOM("自定义"),
 }
 
 enum class MessageRole(val wireValue: String) {

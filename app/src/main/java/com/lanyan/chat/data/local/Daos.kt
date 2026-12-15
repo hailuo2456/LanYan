@@ -28,7 +28,7 @@ interface ConversationDao {
     @Query("UPDATE conversations SET title = :title, autoTitled = 1 WHERE id = :id")
     suspend fun rename(id: String, title: String)
 
-    @Query("UPDATE conversations SET summary = '', summarizedMessageCount = 0 WHERE id = :id")
+    @Query("UPDATE conversations SET summary = '', summarizedMessageCount = 0, transcript = '', outlinePrompt = '' WHERE id = :id")
     suspend fun clearSummary(id: String)
 
     @Query("UPDATE conversations SET aiAvatarPath = :path WHERE id = :id")

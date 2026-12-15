@@ -16,6 +16,7 @@ import com.lanyan.chat.data.model.ModelProfile
 import com.lanyan.chat.data.model.ReasoningEffort
 import com.lanyan.chat.data.model.ReasoningStyle
 import com.lanyan.chat.data.model.ThemeMode
+import com.lanyan.chat.data.model.ThemeStyle
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
@@ -99,6 +100,10 @@ class SettingsStore(private val context: Context) {
             themeMode = values[Keys.THEME_MODE]?.let { stored ->
                 ThemeMode.entries.firstOrNull { it.name == stored }
             } ?: ThemeMode.SYSTEM,
+            themeStyle = values[Keys.THEME_STYLE]?.let { stored ->
+                ThemeStyle.entries.firstOrNull { it.name == stored }
+            } ?: ThemeStyle.LANYAN,
+            customThemeJson = values[Keys.CUSTOM_THEME] ?: "",
             profiles = profiles,
             activeProfileId = values[Keys.ACTIVE_PROFILE],
             groupModeEnabled = values[Keys.GROUP_MODE] ?: false,
@@ -150,6 +155,8 @@ class SettingsStore(private val context: Context) {
             values[Keys.MEMORY_ENABLED] = settings.memoryEnabled
             values[Keys.AUTO_MEMORY] = settings.autoOrganizeMemory
             values[Keys.THEME_MODE] = settings.themeMode.name
+            values[Keys.THEME_STYLE] = settings.themeStyle.name
+            values[Keys.CUSTOM_THEME] = settings.customThemeJson
             values[Keys.GROUP_MODE] = settings.groupModeEnabled
             values[Keys.SUGGESTIONS_ENABLED] = settings.suggestionsEnabled
             values[Keys.MODEL_PROFILES] = settingsJson.encodeToString(
@@ -186,6 +193,14 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setSuggestionsEnabled(enabled: Boolean) {
         context.settingsDataStore.edit { it[Keys.SUGGESTIONS_ENABLED] = enabled }
+    }
+
+    suspend fun setThemeStyle(style: ThemeStyle) {
+        context.settingsDataStore.edit { it[Keys.THEME_STYLE] = style.name }
+    }
+
+    suspend fun setCustomThemeJson(json: String) {
+        context.settingsDataStore.edit { it[Keys.CUSTOM_THEME] = json }
     }
 
     private fun profileKey(id: String) = "api_key_$id"
@@ -266,6 +281,8 @@ class SettingsStore(private val context: Context) {
         val MEMORY_ENABLED = booleanPreferencesKey("memory_enabled")
         val AUTO_MEMORY = booleanPreferencesKey("auto_memory")
         val THEME_MODE = stringPreferencesKey("theme_mode")
+        val THEME_STYLE = stringPreferencesKey("theme_style")
+        val CUSTOM_THEME = stringPreferencesKey("custom_theme")
         val USER_AVATAR = stringPreferencesKey("user_avatar")
         val AI_AVATAR = stringPreferencesKey("ai_avatar")
         val CHAT_BACKGROUND = stringPreferencesKey("chat_background")

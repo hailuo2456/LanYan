@@ -15,7 +15,9 @@ import com.lanyan.chat.data.model.DeliveryStatus
 import com.lanyan.chat.data.model.MemoryCategory
 import com.lanyan.chat.data.model.MessageRole
 import com.lanyan.chat.data.model.PromptMessage
+import com.lanyan.chat.data.model.ReasoningEffort
 import com.lanyan.chat.data.model.ThemeMode
+import com.lanyan.chat.data.model.ThemeStyle
 import com.lanyan.chat.data.repository.ChatRepository
 import com.lanyan.chat.data.update.UpdateChecker
 import com.lanyan.chat.domain.SuggestionEngine
@@ -266,6 +268,15 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 container.chatRepository.touchConversation(conversation.id)
                 maintenanceJob = viewModelScope.launch(Dispatchers.IO) {
                     runCatching { generateTitleIfNeeded(conversation.id, effectiveSettings) }
+                    // 对话轮数超过 30 轮时自动生成大纲、原文转录与系统提示词
+                    if (settings.autoOrganizeMemory) {
+                        runCatching {
+                            container.memoryConsolidator.generateOutlineIfNeeded(
+                                conversation.id,
+                                effectiveSettings,
+                            )
+                        }
+                    }
                     if (effectiveSettings.memoryEnabled && settings.autoOrganizeMemory) {
                         runCatching { container.memoryConsolidator.learnFromTurn(text, conversation.id) }
                         runCatching {
@@ -1009,6 +1020,41 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch { container.settingsStore.setThemeMode(mode) }
     }
 
+    fun setThemeStyle(style: ThemeStyle) {
+        viewModelScope.launch { container.settingsStore.setThemeStyle(style) }
+    }
+
+    fun setCustomThemeJson(json: String) {
+        viewModelScope.launch { container.settingsStore.setCustomThemeJson(json) }
+    }
+
+    /**
+     * 快捷切换「深度思考」：在默认与高强度之间切换当前模型的思考强度。
+     * 用于 DeepSeek 主题输入区的快捷入口。
+     */
+    fun toggleDeepThink() {
+        val settings = _uiState.value.settings
+        val profile = settings.resolveProfile()
+        if (profile == null) {
+            showNotice("请先在设置里配置模型")
+            return
+        }
+        val next = if (profile.reasoningEffort == ReasoningEffort.DEFAULT) {
+            ReasoningEffort.HIGH
+        } else {
+            ReasoningEffort.DEFAULT
+        }
+        val updated = settings.copy(
+            profiles = settings.profiles.map { item ->
+                if (item.id == profile.id) item.copy(reasoningEffort = next) else item
+            },
+        )
+        viewModelScope.launch {
+            runCatching { container.settingsStore.saveSettings(updated) }
+            showNotice(if (next == ReasoningEffort.DEFAULT) "已关闭深度思考" else "已开启深度思考（高）")
+        }
+    }
+
     fun clearSummary(conversationId: String) {
         viewModelScope.launch(Dispatchers.IO) {
             container.chatRepository.clearSummary(conversationId)
@@ -1016,7 +1062,31 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    /** 手动重新生成会话大纲（忽略轮数阈值）。 */
+    fun regenerateOutline(conversationId: String) {
+        viewModelScope.launch {
+            try {
+                val settings = _uiState.value.settings
+                val conversation = container.chatRepository.getConversation(conversationId) ?: return@launch
+                val effective = settings.withProfile(settings.resolveProfile(conversation.modelProfileId))
+                container.memoryConsolidator.generateOutlineIfNeeded(
+                    conversationId = conversationId,
+                    settings = effective,
+                    force = true,
+                )
+                showNotice("大纲已重新生成")
+            } catch (error: Exception) {
+                showNotice(error.message ?: "生成大纲失败")
+            }
+        }
+    }
+
     fun dismissNotice() = _uiState.update { it.copy(notice = null) }
+
+    /** DeepSeek 主题输入区「智能搜索」入口的提示（功能尚未接入）。 */
+    fun notifySmartSearchUnavailable() {
+        showNotice("智能搜索暂未接入，可先粘贴资料或使用 DeepSeek 分享导入")
+    }
 
     /** 导出单个对话为 zip，落在系统下载目录。 */
     fun exportConversation(conversationId: String) {

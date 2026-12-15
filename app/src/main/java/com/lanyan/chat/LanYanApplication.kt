@@ -43,6 +43,7 @@ class AppContainer(context: android.content.Context) {
         LanYanDatabase.MIGRATION_4_5,
         LanYanDatabase.MIGRATION_5_6,
         LanYanDatabase.MIGRATION_6_7,
+        LanYanDatabase.MIGRATION_7_8,
     ).build()
 
     val settingsStore = SettingsStore(context)
@@ -56,10 +57,10 @@ class AppContainer(context: android.content.Context) {
     val memoryEngine = MemoryEngine(memoryRepository, AttachmentReader())
     val memoryConsolidator = MemoryConsolidator(memoryRepository, chatRepository, modelGateway)
     val suggestionEngine = SuggestionEngine(modelGateway)
-    val chatExportService = ChatExportService(appContext, database, "1.9.3")
+    val chatExportService = ChatExportService(appContext, database, "1.10.0")
     val chatImportService = ChatImportService(appContext, database)
     val deepseekShareClient = DeepseekShareClient(appContext, database)
-    val updateChecker = UpdateChecker(currentVersionName = "1.9.3")
+    val updateChecker = UpdateChecker(currentVersionName = "1.10.0")
     val apkDownloader = com.lanyan.chat.data.update.ApkDownloader(appContext)
     val apkInstaller = com.lanyan.chat.data.update.ApkInstaller(appContext)
 }

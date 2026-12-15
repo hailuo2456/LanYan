@@ -18,6 +18,10 @@ data class ConversationEntity(
     val updatedAt: Long = System.currentTimeMillis(),
     val summary: String = "",
     val summarizedMessageCount: Int = 0,
+    /** 会话过长时生成的原文转录（完整对话文本），供用户查阅细节。 */
+    @ColumnInfo(defaultValue = "''") val transcript: String = "",
+    /** 注入系统提示词的上下文提示词（大纲 + 原文转录的说明）。 */
+    @ColumnInfo(defaultValue = "''") val outlinePrompt: String = "",
     @ColumnInfo(defaultValue = "0") val autoTitled: Boolean = false,
     val aiAvatarPath: String? = null,
     val userAvatarPath: String? = null,
