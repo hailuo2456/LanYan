@@ -50,6 +50,10 @@ private val ORDERED = Regex("^(\\s*)(\\d{1,3})(?:[.)]\\s+|\\s*[、．]\\s*)(.*)$
 private val QUOTE = Regex("^\\s*>\\s?(.*)$")
 private val DIVIDER = Regex("^\\s*([-*_])(?:\\s*\\1){2,}\\s*$")
 private val FENCE_LANGUAGE = Regex("[\\w+#.-]*")
+/** 表格分隔行里的单个对齐标记，如 `---`、`:--:`。提到顶层避免逐格构造正则。 */
+private val TABLE_ALIGN_CELL = Regex("^:?-{1,}:?$")
+/** 行内样式的最大嵌套深度，超过后按普通文本处理以避免栈溢出。 */
+private val MAX_INLINE_DEPTH = 8
 private val MAX_LIST_LEVEL = 3
 
 /** 把整段回复切成「普通文本」与「代码块」，代码块单独渲染以避免被 Markdown 误解析。 */
@@ -197,7 +201,7 @@ private fun parseTableSeparator(line: String): List<TableAlign>? {
     if (cells.isEmpty()) return null
     return cells.map { cell ->
         val trimmed = cell.trim()
-        if (!Regex("^:?-{1,}:?$").matches(trimmed)) return null
+        if (!TABLE_ALIGN_CELL.matches(trimmed)) return null
         when {
             trimmed.startsWith(":") && trimmed.endsWith(":") -> TableAlign.CENTER
             trimmed.endsWith(":") -> TableAlign.END
@@ -227,7 +231,18 @@ private fun normalizeRow(cells: List<String>, size: Int): List<String> = when {
  * 只用 `*` 表示粗体与斜体，不处理 `_`：模型经常在正文里写 `__init__`、
  * `snake_case_name` 这类标识符，按 Markdown 规则会把它们误渲染成粗体/斜体。
  */
-internal fun parseInline(text: String): List<InlineRun> {
+/**
+ * 行内解析。
+ *
+ * 只用 `*` 表示粗体与斜体，不处理 `_`：模型经常在正文里写 `__init__`、
+ * `snake_case_name` 这类标识符，按 Markdown 规则会把它们误渲染成粗体/斜体。
+ *
+ * [depth] 是递归深度，用于防止栈溢出。真实模型输出里嵌套强调最多两三层，
+ * 但恶意或异常的输入（大量连续 `*`）会让递归下降耗尽调用栈 ——
+ * 这在长上下文渲染时表现为整个应用闪退。超过上限后按普通文本处理。
+ */
+internal fun parseInline(text: String, depth: Int = 0): List<InlineRun> {
+    if (depth > MAX_INLINE_DEPTH) return listOf(InlineRun(text))
     val runs = mutableListOf<InlineRun>()
     val buffer = StringBuilder()
     fun flush() {
@@ -276,7 +291,7 @@ internal fun parseInline(text: String): List<InlineRun> {
             val close = text.indexOf("**", index + 2)
             if (close > index + 2) {
                 flush()
-                runs += parseInline(text.substring(index + 2, close)).map { it.copy(bold = true) }
+                runs += parseInline(text.substring(index + 2, close), depth + 1).map { it.copy(bold = true) }
                 index = close + 2
                 continue
             }
@@ -287,7 +302,7 @@ internal fun parseInline(text: String): List<InlineRun> {
             val close = text.indexOf("~~", index + 2)
             if (close > index + 2) {
                 flush()
-                runs += parseInline(text.substring(index + 2, close)).map { it.copy(strike = true) }
+                runs += parseInline(text.substring(index + 2, close), depth + 1).map { it.copy(strike = true) }
                 index = close + 2
                 continue
             }
@@ -300,7 +315,7 @@ internal fun parseInline(text: String): List<InlineRun> {
                 val inner = text.substring(index + 1, close)
                 if (inner.isNotBlank()) {
                     flush()
-                    runs += parseInline(inner).map { it.copy(italic = true) }
+                    runs += parseInline(inner, depth + 1).map { it.copy(italic = true) }
                     index = close + 1
                     continue
                 }

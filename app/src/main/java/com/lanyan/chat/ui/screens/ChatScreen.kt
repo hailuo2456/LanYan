@@ -16,6 +16,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -92,6 +93,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -299,6 +301,10 @@ private fun ChatContent(
     var autoFollow by remember { mutableStateOf(true) }
     // ↓ 回到底部时正在播放滚动动画，避免流式输出的瞬时滚动打断动画
     var smoothScrolling by remember { mutableStateOf(false) }
+    // ↓ 用户刚展开/收起了某个折叠块。折叠会让条目高度突变，
+    //   isAtBottom 随之抖动并触发 autoFollow，表现为内容「一直往上蹦」。
+    //   在这段时间内暂停自动跟随，把滚动位置交给用户。
+    var suppressAutoFollowUntil by remember { mutableLongStateOf(0L) }
     val isAtBottom by remember {
         derivedStateOf {
             val info = listState.layoutInfo
@@ -311,7 +317,54 @@ private fun ChatContent(
             }
         }
     }
-    LaunchedEffect(isAtBottom) { autoFollow = isAtBottom }
+    LaunchedEffect(isAtBottom) {
+        // 折叠块高度变化期间不更新 autoFollow，否则会把用户拽回底部
+        if (System.currentTimeMillis() >= suppressAutoFollowUntil) {
+            autoFollow = isAtBottom
+        }
+    }
+    /** 展开/收起折叠内容前后调用，短暂冻结自动跟随。 */
+    val pauseAutoFollow: () -> Unit = {
+        suppressAutoFollowUntil = System.currentTimeMillis() + 350L
+    }
+
+    /**
+     * 折叠块点击后的滚动补偿。
+     *
+     * LazyColumn 在条目高度突变时会让下方内容整体位移：展开时额外内容把
+     * 后面的条目往下推，视觉上像被「顶上去」；收起时又猛地往下跳。
+     *
+     * 补偿思路：把「被点击的那条消息」当作锚点，记录它点击前相对视口顶部的
+     * 偏移，高度变化后把同样的偏移找回来，用户视线盯住的内容原地不动。
+     *
+     * 另外要临时关闭 autoFollow：否则 isAtBottom 因高度变化而翻转时，
+     * 会把列表拽回底部 —— 这就是「一直往上蹦」的直接原因。
+     */
+    val toggleReasoningAndKeepPosition: (String) -> Unit = { messageId ->
+        // 用户在阅读历史内容，不再自动跟随新消息
+        autoFollow = false
+        pauseAutoFollow()
+
+        val anchorIndex = state.messages.indexOfFirst { it.id == messageId }
+        if (anchorIndex >= 0) {
+            val anchorOffsetBefore = run {
+                val info = listState.layoutInfo
+                info.visibleItemsInfo.firstOrNull { it.index == anchorIndex }?.offset
+                    ?: info.viewportStartOffset
+            }
+            coroutineScope.launch {
+                // 等两帧：一帧应用展开状态，一帧完成测量
+                kotlinx.coroutines.yield()
+                kotlinx.coroutines.yield()
+                val info = listState.layoutInfo
+                val visible = info.visibleItemsInfo.firstOrNull { it.index == anchorIndex }
+                if (visible != null) {
+                    val delta = visible.offset - anchorOffsetBefore
+                    if (delta != 0) listState.scrollBy(-delta.toFloat())
+                }
+            }
+        }
+    }
     val focusManager = LocalFocusManager.current
     val density = LocalDensity.current
     val imeBottom = WindowInsets.ime.getBottom(density)
@@ -351,13 +404,17 @@ private fun ChatContent(
         }
     }
     LaunchedEffect(state.messages.size) {
-        if (state.messages.isNotEmpty()) {
+        // 用户刚展开/收起折叠块时，消息数量没变但高度变了；
+        // 这里若强行滚到底部，就会把用户正看的内容顶走。
+        if (state.messages.isNotEmpty() && System.currentTimeMillis() >= suppressAutoFollowUntil) {
             autoFollow = true
             listState.scrollToItem(state.messages.lastIndex, Int.MAX_VALUE)
         }
     }
     LaunchedEffect(state.messages.lastOrNull()?.content?.length) {
-        if (autoFollow && !smoothScrolling && state.messages.isNotEmpty()) {
+        if (autoFollow && !smoothScrolling && state.messages.isNotEmpty() &&
+            System.currentTimeMillis() >= suppressAutoFollowUntil
+        ) {
             listState.scrollToItem(state.messages.lastIndex, Int.MAX_VALUE)
         }
     }
@@ -526,6 +583,7 @@ private fun ChatContent(
                                 } else {
                                     null
                                 },
+                                onToggleReasoning = { toggleReasoningAndKeepPosition(message.id) },
                                 modifier = Modifier.widthIn(max = 800.dp).fillMaxWidth(),
                             )
                         }
@@ -768,6 +826,8 @@ private fun MessageItem(
     senderName: String? = null,
     showSender: Boolean = false,
     onEdit: (() -> Unit)? = null,
+    /** 折叠块展开/收起时的回调，用于暂停自动滚动。 */
+    onToggleReasoning: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val clipboard = LocalClipboardManager.current
@@ -893,6 +953,7 @@ private fun MessageItem(
                             reasoning = message.reasoning,
                             elapsedMillis = message.reasoningMillis,
                             streaming = message.status == DeliveryStatus.STREAMING,
+                            onToggle = onToggleReasoning,
                         )
                     }
                 }
@@ -959,6 +1020,7 @@ private fun ReasoningBlock(
     reasoning: String,
     elapsedMillis: Long,
     streaming: Boolean,
+    onToggle: () -> Unit = {},
 ) {
     // 是否展开：流式时默认展开；结束后自动收起，但用户手动切换后不再被覆盖
     var expanded by remember(reasoning.length == 0) { mutableStateOf(streaming) }
@@ -982,6 +1044,9 @@ private fun ReasoningBlock(
                 .clickable {
                     userToggled = true
                     expanded = !expanded
+                    // 先通知外层冻结自动跟随，再让高度变化生效，
+                    // 否则高度一突变就会触发回调把列表拽到底部
+                    onToggle()
                 }
                 .padding(vertical = 4.dp, horizontal = 2.dp),
         ) {

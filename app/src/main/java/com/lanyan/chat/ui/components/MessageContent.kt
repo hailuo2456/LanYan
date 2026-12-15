@@ -56,7 +56,12 @@ private const val TAG_URL = "url"
 
 @Composable
 fun MessageContent(content: String, modifier: Modifier = Modifier) {
-    val segments = remember(content) { parseCodeSegments(content) }
+    // 解析放在 runCatching 里：即使遇到异常输入（极端嵌套、畸形标记），
+    // 也退化成纯文本显示，而不是让整个会话界面闪退。
+    val segments = remember(content) {
+        runCatching { parseCodeSegments(content) }
+            .getOrElse { listOf(MdSegment.Text(content)) }
+    }
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         segments.forEach { segment ->
             when (segment) {
@@ -119,7 +124,10 @@ private fun CodeBlock(language: String, code: String) {
 
 @Composable
 private fun MarkdownBlocks(value: String) {
-    val blocks = remember(value) { parseMarkdownBlocks(value) }
+    val blocks = remember(value) {
+        runCatching { parseMarkdownBlocks(value) }
+            .getOrElse { listOf(MdBlock.Paragraph(value)) }
+    }
     SelectionContainer {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             blocks.forEach { block ->
@@ -336,7 +344,9 @@ private fun RowScope.TableCell(
 /** 把 [InlineRun] 列表烘成带样式的 AnnotatedString，同时写入链接标注。 */
 @Composable
 private fun inlineOf(text: String): AnnotatedString {
-    val runs = remember(text) { parseInline(text) }
+    val runs = remember(text) {
+        runCatching { parseInline(text) }.getOrElse { listOf(InlineRun(text)) }
+    }
     val linkColor = MaterialTheme.colorScheme.primary
     val codeBg = MaterialTheme.colorScheme.surfaceVariant
     return remember(runs, linkColor, codeBg) {
