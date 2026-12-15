@@ -42,7 +42,7 @@ class FakeConversationDao : ConversationDao {
     override suspend fun rename(id: String, title: String) = edit(id) { it.copy(title = title, autoTitled = true) }
 
     override suspend fun clearSummary(id: String) =
-        edit(id) { it.copy(summary = "", summarizedMessageCount = 0) }
+        edit(id) { it.copy(summary = "", summarizedMessageCount = 0, transcript = "", outlinePrompt = "") }
 
     override suspend fun setAiAvatar(id: String, path: String?) = edit(id) { it.copy(aiAvatarPath = path) }
 

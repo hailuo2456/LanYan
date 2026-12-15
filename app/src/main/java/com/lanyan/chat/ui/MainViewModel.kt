@@ -1064,7 +1064,8 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
 
     /** 手动重新生成会话大纲（忽略轮数阈值）。 */
     fun regenerateOutline(conversationId: String) {
-        viewModelScope.launch {
+        showNotice("正在生成大纲…")
+        viewModelScope.launch(Dispatchers.IO) {
             try {
                 val settings = _uiState.value.settings
                 val conversation = container.chatRepository.getConversation(conversationId) ?: return@launch

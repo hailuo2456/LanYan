@@ -7,7 +7,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [ConversationEntity::class, MessageEntity::class, MemoryEntity::class],
-    version = 8,
+    version = 9,
     exportSchema = true,
 )
 abstract class LanYanDatabase : RoomDatabase() {
@@ -63,6 +63,26 @@ abstract class LanYanDatabase : RoomDatabase() {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE conversations ADD COLUMN transcript TEXT NOT NULL DEFAULT ''")
                 db.execSQL("ALTER TABLE conversations ADD COLUMN outlinePrompt TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
+        /**
+         * 修复 v1.10.0 可能写入的超长转录。
+         *
+         * 当时 transcript 没有长度上限，长对话的单行文本可能超过 SQLite
+         * CursorWindow 的限制；由于会话列表查询是 SELECT *，应用会一启动就闪退。
+         * 这里把存量数据裁剪到安全长度，读取超长行的代码路径就不会再触发。
+         */
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "UPDATE conversations SET transcript = '（较早内容已省略）' || substr(transcript, -59980) " +
+                        "WHERE length(transcript) > 60000",
+                )
+                db.execSQL(
+                    "UPDATE conversations SET outlinePrompt = substr(outlinePrompt, 1, 25000) " +
+                        "WHERE length(outlinePrompt) > 25000",
+                )
             }
         }
     }

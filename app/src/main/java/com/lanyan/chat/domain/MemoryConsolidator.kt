@@ -128,24 +128,7 @@ class MemoryConsolidator(
         }
 
         val transcript = buildTranscript(messages)
-        val outline = modelGateway.complete(
-            settings = settings,
-            messages = listOf(
-                PromptMessage(
-                    MessageRole.SYSTEM,
-                    "你负责把一段很长的对话整理成结构化大纲。要求：\n" +
-                        "1. 用中文输出，使用 Markdown 标题和列表；\n" +
-                        "2. 按主题分组，保留用户目标、关键约束、已确定的结论、待办事项和重要事实；\n" +
-                        "3. 不要编造对话中没有的内容，省略寒暄；\n" +
-                        "4. 每条要点尽量简短，方便快速浏览。",
-                ),
-                PromptMessage(
-                    MessageRole.USER,
-                    "请为以下对话整理大纲：\n\n${transcript.take(MAX_MODEL_TRANSCRIPT_CHARS)}",
-                ),
-            ),
-            maxTokens = 1200,
-        )
+        val outline = generateOutline(settings, transcript)
         val outlinePrompt = buildOutlinePrompt(outline, transcript)
         chatRepository.updateOutline(
             id = conversationId,
@@ -157,19 +140,111 @@ class MemoryConsolidator(
         return true
     }
 
-    /** 把消息列表拼成可读的原文转录。 */
-    internal fun buildTranscript(messages: List<MessageEntity>): String =
-        messages.joinToString("\n") { message ->
-            val speaker = if (message.role == MessageRole.USER) "用户" else "助手"
-            val text = message.content.ifBlank {
-                when {
-                    message.imagePaths.isNotBlank() -> "（图片）"
-                    message.attachmentPaths.isNotBlank() -> "（附件）"
-                    else -> ""
-                }
+    /**
+     * 生成大纲。
+     *
+     * 对话很长时按 [MAX_MODEL_TRANSCRIPT_CHARS] 分块，先给每块生成要点再合并，
+     * 保证大纲覆盖全部上下文；短对话只调用一次模型。
+     */
+    private suspend fun generateOutline(settings: ApiSettings, transcript: String): String {
+        val chunks = chunkTranscript(transcript, MAX_MODEL_TRANSCRIPT_CHARS)
+        if (chunks.size <= 1) {
+            return modelGateway.complete(
+                settings = settings,
+                messages = listOf(
+                    PromptMessage(MessageRole.SYSTEM, OUTLINE_SYSTEM_PROMPT),
+                    PromptMessage(
+                        MessageRole.USER,
+                        "请为以下对话整理大纲：\n\n${chunks.firstOrNull().orEmpty()}",
+                    ),
+                ),
+                maxTokens = 1200,
+            )
+        }
+        val partials = chunks.mapIndexed { index, chunk ->
+            modelGateway.complete(
+                settings = settings,
+                messages = listOf(
+                    PromptMessage(MessageRole.SYSTEM, OUTLINE_CHUNK_SYSTEM_PROMPT),
+                    PromptMessage(
+                        MessageRole.USER,
+                        "第 ${index + 1}/${chunks.size} 段对话：\n\n$chunk",
+                    ),
+                ),
+                maxTokens = 700,
+            )
+        }
+        return modelGateway.complete(
+            settings = settings,
+            messages = listOf(
+                PromptMessage(MessageRole.SYSTEM, OUTLINE_MERGE_SYSTEM_PROMPT),
+                PromptMessage(MessageRole.USER, partials.joinToString("\n\n").take(MAX_MERGE_CHARS)),
+            ),
+            maxTokens = 1200,
+        )
+    }
+
+    /**
+     * 把消息列表拼成可读的原文转录，只保留最后 [maxChars] 个字符。
+     *
+     * conversations 表的列表查询是 SELECT *，单行超过 SQLite CursorWindow
+     * 约 2MB 的限制时 Room 会抛异常，应用一启动就闪退。因此这里必须设上限。
+     */
+    internal fun buildTranscript(
+        messages: List<MessageEntity>,
+        maxChars: Int = MAX_STORED_TRANSCRIPT_CHARS,
+    ): String {
+        if (messages.isEmpty()) return ""
+        val noteOverhead = TRANSCRIPT_TRUNCATED_NOTE.length + 1
+        val budget = (maxChars - noteOverhead).coerceAtLeast(0)
+        val kept = ArrayList<String>()
+        var used = 0
+        for (message in messages.asReversed()) {
+            val line = message.toTranscriptLine()
+            if (used + line.length + 1 > budget) break
+            kept += line
+            used += line.length + 1
+        }
+        val body = if (kept.isEmpty()) {
+            messages.last().toTranscriptLine().takeLast(budget)
+        } else {
+            kept.asReversed().joinToString("\n")
+        }
+        val truncated = kept.size < messages.size
+        return if (truncated) TRANSCRIPT_TRUNCATED_NOTE + "\n" + body else body.trim()
+    }
+
+    private fun MessageEntity.toTranscriptLine(): String {
+        val speaker = if (role == MessageRole.USER) "用户" else "助手"
+        val text = content.ifBlank {
+            when {
+                imagePaths.isNotBlank() -> "（图片）"
+                attachmentPaths.isNotBlank() -> "（附件）"
+                else -> ""
             }
-            "$speaker：$text"
-        }.trim()
+        }
+        return "$speaker：$text"
+    }
+
+    /** 按字符数切分长转录，尽量在换行处断开。 */
+    internal fun chunkTranscript(transcript: String, maxChars: Int): List<String> {
+        if (transcript.isEmpty()) return listOf("")
+        val chunks = ArrayList<String>()
+        var start = 0
+        val safeMax = maxChars.coerceAtLeast(1)
+        while (start < transcript.length) {
+            var end = minOf(start + safeMax, transcript.length)
+            if (end < transcript.length) {
+                val newline = transcript.lastIndexOf('\n', end - 1)
+                if (newline > start + safeMax / 2) end = newline
+            }
+            if (end <= start) end = minOf(start + safeMax, transcript.length)
+            chunks += transcript.substring(start, end)
+            start = end
+            if (start < transcript.length && transcript[start] == '\n') start++
+        }
+        return chunks
+    }
 
     /** 拼装注入系统提示词的上下文：大纲 + 原文转录节选。 */
     internal fun buildOutlinePrompt(outline: String, transcript: String): String = buildString {
@@ -243,5 +318,36 @@ class MemoryConsolidator(
         const val MAX_MODEL_TRANSCRIPT_CHARS = 16_000
         /** 注入系统提示词的原文转录长度上限。 */
         const val MAX_PROMPT_TRANSCRIPT_CHARS = 20_000
+        /**
+         * 存入数据库的原文转录上限。
+         *
+         * conversations 表的列表查询是 SELECT *，单行过大时 SQLite CursorWindow
+         * 会直接抛异常，导致应用一启动就闪退。60k 字符（约 180KB UTF-8）远低于
+         * 2MB 的单行限制。
+         */
+        const val MAX_STORED_TRANSCRIPT_CHARS = 60_000
+        /** 合并多段要点时给模型的总长度上限。 */
+        const val MAX_MERGE_CHARS = 12_000
+        const val TRANSCRIPT_TRUNCATED_NOTE = "（较早内容已省略）"
+
+        const val OUTLINE_SYSTEM_PROMPT =
+            "你负责把一段很长的对话整理成结构化大纲。要求：\n" +
+                "1. 用中文输出，使用 Markdown 标题和列表；\n" +
+                "2. 按主题分组，保留用户目标、关键约束、已确定的结论、待办事项和重要事实；\n" +
+                "3. 不要编造对话中没有的内容，省略寒暄；\n" +
+                "4. 每条要点尽量简短，方便快速浏览。"
+
+        const val OUTLINE_CHUNK_SYSTEM_PROMPT =
+            "你负责把一段长对话中的一部分整理成要点。要求：\n" +
+                "1. 用中文输出 Markdown 列表；\n" +
+                "2. 保留用户目标、关键约束、已确定的结论、待办事项和重要事实；\n" +
+                "3. 不要编造对话中没有的内容，省略寒暄。"
+
+        const val OUTLINE_MERGE_SYSTEM_PROMPT =
+            "你负责把多段对话要点合并成一份完整的结构化大纲。要求：\n" +
+                "1. 用中文输出，使用 Markdown 标题和列表；\n" +
+                "2. 按主题分组，去重，保留用户目标、关键约束、已确定的结论、待办事项和重要事实；\n" +
+                "3. 不要编造对话中没有的内容，省略寒暄；\n" +
+                "4. 每条要点尽量简短，方便快速浏览。"
     }
 }

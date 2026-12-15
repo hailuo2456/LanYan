@@ -127,4 +127,63 @@ class OutlineGenerationTest {
         assertTrue(prompt.contains("用户：你好"))
         assertTrue(prompt.contains("优先依据大纲"))
     }
+
+    @Test
+    fun `stored transcript is capped and keeps recent messages`() = runTest {
+        val messages = (1..40).map { index ->
+            MessageEntity(
+                id = "m$index",
+                conversationId = "c1",
+                role = if (index % 2 == 0) MessageRole.USER else MessageRole.ASSISTANT,
+                content = "第${index}条：" + "内容".repeat(300),
+                createdAt = index.toLong(),
+            )
+        }
+        val transcript = consolidator.buildTranscript(messages, maxChars = 5_000)
+
+        assertTrue("转录必须被截断到上限内", transcript.length <= 5_000)
+        assertTrue("应提示较早内容被省略", transcript.startsWith("（较早内容已省略）"))
+        assertTrue("应保留最后一条消息", transcript.contains("第40条"))
+        assertFalse("不应保留最早的消息", transcript.contains("第1条："))
+    }
+
+    @Test
+    fun `chunking covers every line`() = runTest {
+        val text = (1..100).joinToString("\n") { "第 $it 行内容" }
+        val chunks = consolidator.chunkTranscript(text, 100)
+
+        assertTrue(chunks.size > 1)
+        val joined = chunks.joinToString("\n")
+        text.split("\n").forEach { line ->
+            assertTrue("缺少：$line", joined.contains(line))
+        }
+    }
+
+    @Test
+    fun `long conversation is outlined in chunks`() = runTest {
+        prepareConversation()
+        // 31 轮，每条约 1500 字符 → 转录远超 16k，需要分块
+        repeat(31) { index ->
+            messageDao.rows += MessageEntity(
+                id = "u$index",
+                conversationId = "c1",
+                role = MessageRole.USER,
+                content = "问".repeat(1500),
+                createdAt = index * 2L,
+            )
+            messageDao.rows += MessageEntity(
+                id = "a$index",
+                conversationId = "c1",
+                role = MessageRole.ASSISTANT,
+                content = "答".repeat(1500),
+                createdAt = index * 2L + 1,
+            )
+        }
+
+        val generated = consolidator.generateOutlineIfNeeded("c1", ApiSettings())
+
+        assertTrue(generated)
+        assertTrue("分块后应有多次模型调用", gateway.calls.size > 1)
+        assertTrue("存库转录不超过上限", conversationDao.get("c1")!!.transcript.length <= 60_000)
+    }
 }
