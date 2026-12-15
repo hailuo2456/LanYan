@@ -6,6 +6,7 @@ import com.lanyan.chat.data.local.MemoryDao
 import com.lanyan.chat.data.local.MemoryEntity
 import com.lanyan.chat.data.local.MessageDao
 import com.lanyan.chat.data.local.MessageEntity
+import com.lanyan.chat.data.local.OutlineTranscriptStore
 import com.lanyan.chat.data.model.ApiSettings
 import com.lanyan.chat.data.model.MessageRole
 import com.lanyan.chat.data.model.PromptMessage
@@ -43,6 +44,12 @@ class FakeConversationDao : ConversationDao {
 
     override suspend fun clearSummary(id: String) =
         edit(id) { it.copy(summary = "", summarizedMessageCount = 0, transcript = "", outlinePrompt = "") }
+
+    override suspend fun idsWithOutlinedContent(): List<String> = rows
+        .filter { it.summary.isNotBlank() || it.transcript.isNotBlank() }
+        .map { it.id }
+
+    override suspend fun clearStoredTranscript(id: String) = edit(id) { it.copy(transcript = "") }
 
     override suspend fun setAiAvatar(id: String, path: String?) = edit(id) { it.copy(aiAvatarPath = path) }
 
@@ -169,4 +176,24 @@ class FakeModelGateway(private var reply: String = "模拟摘要") : ModelGatewa
         calls += messages
         return reply
     }
+}
+
+/** 内存版转录存储，替代文件 IO。 */
+class FakeOutlineTranscriptStore : OutlineTranscriptStore {
+    private val files = mutableMapOf<String, String>()
+
+    var failWrites: Boolean = false
+
+    override fun write(conversationId: String, text: String) {
+        if (failWrites) throw java.io.IOException("模拟磁盘写入失败")
+        files[conversationId] = text
+    }
+
+    override fun read(conversationId: String): String? = files[conversationId]
+
+    override fun delete(conversationId: String) {
+        files.remove(conversationId)
+    }
+
+    override fun exists(conversationId: String): Boolean = files.containsKey(conversationId)
 }

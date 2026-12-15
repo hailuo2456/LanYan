@@ -108,6 +108,10 @@ class ChatRepository(
 
     suspend fun clearSummary(id: String) = conversationDao.clearSummary(id)
 
+    suspend fun conversationIdsWithOutline(): List<String> = conversationDao.idsWithOutlinedContent()
+
+    suspend fun clearStoredTranscript(id: String) = conversationDao.clearStoredTranscript(id)
+
     companion object {
         fun userMessage(
             conversationId: String,

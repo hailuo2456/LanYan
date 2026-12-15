@@ -9,6 +9,7 @@ import com.lanyan.chat.data.local.AttachmentStorage
 import com.lanyan.chat.data.local.AvatarStorage
 import com.lanyan.chat.data.local.BackgroundStorage
 import com.lanyan.chat.data.local.ChatImageStorage
+import com.lanyan.chat.data.local.FileOutlineTranscriptStore
 import com.lanyan.chat.data.local.LanYanDatabase
 import com.lanyan.chat.data.local.SettingsStore
 import com.lanyan.chat.data.remote.OpenAiClient
@@ -56,12 +57,13 @@ class AppContainer(context: android.content.Context) {
     val memoryRepository = MemoryRepository(database.memoryDao())
     val modelGateway = OpenAiClient()
     val memoryEngine = MemoryEngine(memoryRepository, AttachmentReader())
-    val memoryConsolidator = MemoryConsolidator(memoryRepository, chatRepository, modelGateway)
+    val outlineTranscriptStore = FileOutlineTranscriptStore(context)
+    val memoryConsolidator = MemoryConsolidator(memoryRepository, chatRepository, modelGateway, outlineTranscriptStore)
     val suggestionEngine = SuggestionEngine(modelGateway)
-    val chatExportService = ChatExportService(appContext, database, "1.11.0")
+    val chatExportService = ChatExportService(appContext, database, "1.11.1")
     val chatImportService = ChatImportService(appContext, database)
     val deepseekShareClient = DeepseekShareClient(appContext, database)
-    val updateChecker = UpdateChecker(currentVersionName = "1.11.0")
+    val updateChecker = UpdateChecker(currentVersionName = "1.11.1")
     val apkDownloader = com.lanyan.chat.data.update.ApkDownloader(appContext)
     val apkInstaller = com.lanyan.chat.data.update.ApkInstaller(appContext)
 }

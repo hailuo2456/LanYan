@@ -31,6 +31,12 @@ interface ConversationDao {
     @Query("UPDATE conversations SET summary = '', summarizedMessageCount = 0, transcript = '', outlinePrompt = '' WHERE id = :id")
     suspend fun clearSummary(id: String)
 
+    @Query("SELECT id FROM conversations WHERE summary != '' OR transcript != ''")
+    suspend fun idsWithOutlinedContent(): List<String>
+
+    @Query("UPDATE conversations SET transcript = '' WHERE id = :id")
+    suspend fun clearStoredTranscript(id: String)
+
     @Query("UPDATE conversations SET aiAvatarPath = :path WHERE id = :id")
     suspend fun setAiAvatar(id: String, path: String?)
 

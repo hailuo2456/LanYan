@@ -2,6 +2,7 @@ package com.lanyan.chat.domain
 
 import com.lanyan.chat.data.local.MemoryEntity
 import com.lanyan.chat.data.local.MessageEntity
+import com.lanyan.chat.data.local.OutlineTranscriptStore
 import com.lanyan.chat.data.model.ApiSettings
 import com.lanyan.chat.data.model.DeliveryStatus
 import com.lanyan.chat.data.model.MemoryCategory
@@ -15,6 +16,7 @@ class MemoryConsolidator(
     private val memoryRepository: MemoryRepository,
     private val chatRepository: ChatRepository,
     private val modelGateway: ModelGateway,
+    private val outlineTranscriptStore: OutlineTranscriptStore,
 ) {
     suspend fun learnFromTurn(userText: String, conversationId: String): Int {
         val candidates = extract(userText, conversationId)
@@ -121,7 +123,7 @@ class MemoryConsolidator(
         val messages = chatRepository.currentMessages(conversationId).countableForContext()
         val rounds = messages.count { it.role == MessageRole.USER }
         if (!force && rounds <= OUTLINE_ROUND_THRESHOLD) return false
-        if (!force && conversation.transcript.isNotBlank() &&
+        if (!force && (conversation.summary.isNotBlank() || conversation.transcript.isNotBlank()) &&
             messages.size - conversation.summarizedMessageCount < OUTLINE_REFRESH_INTERVAL
         ) {
             return false
@@ -130,14 +132,37 @@ class MemoryConsolidator(
         val transcript = buildTranscript(messages)
         val outline = generateOutline(settings, transcript)
         val outlinePrompt = buildOutlinePrompt(outline, transcript)
+        // 完整转录写入应用私有文件；数据库只存注入系统提示词的节选。
+        // 文件写失败时才退回数据库（并截断到安全长度），避免再撑爆 CursorWindow。
+        val fileSaved = runCatching { outlineTranscriptStore.write(conversationId, transcript) }.isSuccess
+        val storedTranscript = if (fileSaved) {
+            ""
+        } else {
+            transcript.take(MAX_FALLBACK_DB_TRANSCRIPT_CHARS)
+        }
         chatRepository.updateOutline(
             id = conversationId,
             outline = outline,
-            transcript = transcript,
+            transcript = storedTranscript,
             outlinePrompt = outlinePrompt,
             messageCount = (messages.size - KEEP_RECENT).coerceAtLeast(0),
         )
         return true
+    }
+
+    /**
+     * 把旧版本存在数据库里的（可能被截断的）转录，重新从消息表拼成完整文件。
+     * 不调用模型，启动时在后台执行；已有文件则跳过。
+     */
+    suspend fun repairTranscriptsIfMissing() {
+        chatRepository.conversationIdsWithOutline().forEach { conversationId ->
+            if (outlineTranscriptStore.exists(conversationId)) return@forEach
+            val messages = chatRepository.currentMessages(conversationId).countableForContext()
+            if (messages.isEmpty()) return@forEach
+            val transcript = buildTranscript(messages)
+            val written = runCatching { outlineTranscriptStore.write(conversationId, transcript) }.isSuccess
+            if (written) chatRepository.clearStoredTranscript(conversationId)
+        }
     }
 
     /**
@@ -185,34 +210,12 @@ class MemoryConsolidator(
     }
 
     /**
-     * 把消息列表拼成可读的原文转录，只保留最后 [maxChars] 个字符。
+     * 把消息列表拼成可读的完整原文转录。
      *
-     * conversations 表的列表查询是 SELECT *，单行超过 SQLite CursorWindow
-     * 约 2MB 的限制时 Room 会抛异常，应用一启动就闪退。因此这里必须设上限。
+     * 返回的是全量文本，会写入应用私有文件；不再截断。
      */
-    internal fun buildTranscript(
-        messages: List<MessageEntity>,
-        maxChars: Int = MAX_STORED_TRANSCRIPT_CHARS,
-    ): String {
-        if (messages.isEmpty()) return ""
-        val noteOverhead = TRANSCRIPT_TRUNCATED_NOTE.length + 1
-        val budget = (maxChars - noteOverhead).coerceAtLeast(0)
-        val kept = ArrayList<String>()
-        var used = 0
-        for (message in messages.asReversed()) {
-            val line = message.toTranscriptLine()
-            if (used + line.length + 1 > budget) break
-            kept += line
-            used += line.length + 1
-        }
-        val body = if (kept.isEmpty()) {
-            messages.last().toTranscriptLine().takeLast(budget)
-        } else {
-            kept.asReversed().joinToString("\n")
-        }
-        val truncated = kept.size < messages.size
-        return if (truncated) TRANSCRIPT_TRUNCATED_NOTE + "\n" + body else body.trim()
-    }
+    internal fun buildTranscript(messages: List<MessageEntity>): String =
+        messages.joinToString("\n") { it.toTranscriptLine() }.trim()
 
     private fun MessageEntity.toTranscriptLine(): String {
         val speaker = if (role == MessageRole.USER) "用户" else "助手"
@@ -319,16 +322,12 @@ class MemoryConsolidator(
         /** 注入系统提示词的原文转录长度上限。 */
         const val MAX_PROMPT_TRANSCRIPT_CHARS = 20_000
         /**
-         * 存入数据库的原文转录上限。
-         *
-         * conversations 表的列表查询是 SELECT *，单行过大时 SQLite CursorWindow
-         * 会直接抛异常，导致应用一启动就闪退。60k 字符（约 180KB UTF-8）远低于
-         * 2MB 的单行限制。
+         * 完整转录通常写文件；只有文件写入失败时才退回数据库，
+         * 此时截断到这个长度以避免撑爆 CursorWindow（详见 buildTranscript 注释）。
          */
-        const val MAX_STORED_TRANSCRIPT_CHARS = 60_000
+        const val MAX_FALLBACK_DB_TRANSCRIPT_CHARS = 60_000
         /** 合并多段要点时给模型的总长度上限。 */
         const val MAX_MERGE_CHARS = 12_000
-        const val TRANSCRIPT_TRUNCATED_NOTE = "（较早内容已省略）"
 
         const val OUTLINE_SYSTEM_PROMPT =
             "你负责把一段很长的对话整理成结构化大纲。要求：\n" +

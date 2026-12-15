@@ -43,6 +43,7 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -55,12 +56,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import com.lanyan.chat.data.local.ConversationEntity
+import com.lanyan.chat.data.local.FileOutlineTranscriptStore
 import com.lanyan.chat.ui.theme.AppStyle
 import com.lanyan.chat.ui.theme.LocalAppStyle
 import com.lanyan.chat.ui.theme.SidebarStyle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -271,13 +276,25 @@ private fun ConversationOutlineDialog(
     onDismiss: () -> Unit,
     onRegenerate: () -> Unit,
 ) {
+    val context = LocalContext.current
+    var fullTranscript by remember(conversation.id) { mutableStateOf<String?>(null) }
+    var transcriptLoaded by remember(conversation.id) { mutableStateOf(false) }
+    LaunchedEffect(conversation.id) {
+        fullTranscript = withContext(Dispatchers.IO) {
+            runCatching { FileOutlineTranscriptStore(context).read(conversation.id) }.getOrNull()
+        }
+        transcriptLoaded = true
+    }
     var tab by remember { mutableIntStateOf(0) }
     val tabs = listOf("大纲", "原文转录", "提示词")
     val content = when (tab) {
         0 -> conversation.summary
-        1 -> conversation.transcript
+        1 -> fullTranscript ?: conversation.transcript
         else -> conversation.outlinePrompt
     }
+    val transcriptLoading = tab == 1 && !transcriptLoaded
+    val transcriptTruncated = tab == 1 && transcriptLoaded && fullTranscript == null &&
+        conversation.transcript.startsWith("（较早内容已省略）")
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("会话大纲") },
@@ -293,17 +310,31 @@ private fun ConversationOutlineDialog(
                     }
                 }
                 Spacer(Modifier.height(10.dp))
-                if (content.isBlank()) {
+                if (transcriptLoading) {
                     Text(
-                        if (tab == 0) {
-                            "对话超过 30 轮后会自动生成大纲、原文转录和提示词；也可以点下方「重新生成」。"
-                        } else {
-                            "暂无内容。"
+                        "正在读取原文转录…",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else if (content.isBlank()) {
+                    Text(
+                        when {
+                            tab == 0 -> "对话超过 30 轮后会自动生成大纲、原文转录和提示词；也可以点下方「重新生成」。"
+                            tab == 1 -> "暂无完整转录。点下方「重新生成」可补全。"
+                            else -> "暂无内容。"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 } else {
+                    if (transcriptTruncated) {
+                        Text(
+                            "当前显示的是旧版保存的截断转录，点下方「重新生成」可补全完整转录。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(bottom = 6.dp),
+                        )
+                    }
                     // 分块渲染，避免把整段超长原文一次性交给单个 Text 布局
                     val chunks = remember(content) { splitForDisplay(content) }
                     LazyColumn(

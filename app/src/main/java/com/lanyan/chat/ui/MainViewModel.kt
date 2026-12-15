@@ -78,6 +78,10 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
             // 老版本遗留的 max_tokens=2048 会导致长回答被截断，启动时迁移一次
             runCatching { container.settingsStore.migrateLegacyDefaultsIfNeeded() }
         }
+        viewModelScope.launch(Dispatchers.IO) {
+            // 旧版的原文转录存在数据库里且可能被截断；启动时从消息表重建完整文件
+            runCatching { container.memoryConsolidator.repairTranscriptsIfMissing() }
+        }
         viewModelScope.launch {
             container.chatRepository.conversations.collect { conversations ->
                 _uiState.update { state ->
@@ -580,6 +584,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 .flatMap { it.attachmentPaths.split('\n') }
                 .filter { it.isNotBlank() }
             container.chatRepository.deleteConversation(conversation)
+            container.outlineTranscriptStore.delete(conversation.id)
             container.avatarStorage.removeStoredAvatar(conversation.aiAvatarPath)
             container.avatarStorage.removeStoredAvatar(conversation.userAvatarPath)
             images.forEach { container.chatImageStorage.remove(it) }
@@ -1030,6 +1035,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     fun clearSummary(conversationId: String) {
         viewModelScope.launch(Dispatchers.IO) {
             container.chatRepository.clearSummary(conversationId)
+            container.outlineTranscriptStore.delete(conversationId)
             showNotice("会话摘要已清除")
         }
     }

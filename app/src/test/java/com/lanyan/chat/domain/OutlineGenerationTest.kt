@@ -9,6 +9,7 @@ import com.lanyan.chat.data.repository.MemoryRepository
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -21,9 +22,15 @@ class OutlineGenerationTest {
     private val messageDao = FakeMessageDao()
     private val memoryDao = FakeMemoryDao()
     private val gateway = FakeModelGateway(reply = "# 大纲\n- 要点一")
+    private val transcriptStore = FakeOutlineTranscriptStore()
     private val chatRepository = ChatRepository(conversationDao, messageDao)
     private val memoryRepository = MemoryRepository(memoryDao)
-    private val consolidator = MemoryConsolidator(memoryRepository, chatRepository, gateway)
+    private val consolidator = MemoryConsolidator(
+        memoryRepository,
+        chatRepository,
+        gateway,
+        transcriptStore,
+    )
 
     private fun addRounds(rounds: Int) {
         repeat(rounds) { index ->
@@ -72,8 +79,12 @@ class OutlineGenerationTest {
         assertTrue(generated)
         val conversation = conversationDao.get("c1")!!
         assertEquals("# 大纲\n- 要点一", conversation.summary)
-        assertTrue("原文转录应包含全部对话", conversation.transcript.contains("用户：用户问题 0"))
-        assertTrue(conversation.transcript.contains("助手：助手回答 30"))
+        // 完整转录写文件，数据库不再存全文
+        val transcript = transcriptStore.read("c1")
+        assertNotNull(transcript)
+        assertTrue("原文转录应包含全部对话", transcript!!.contains("用户：用户问题 0"))
+        assertTrue(transcript.contains("助手：助手回答 30"))
+        assertEquals("", conversation.transcript)
         assertTrue("提示词应包含大纲", conversation.outlinePrompt.contains("【本会话上下文大纲】"))
         assertTrue(conversation.outlinePrompt.contains("【原文转录（节选）】"))
         // 折叠掉大部分消息，保留最近 4 条原文
@@ -129,7 +140,7 @@ class OutlineGenerationTest {
     }
 
     @Test
-    fun `stored transcript is capped and keeps recent messages`() = runTest {
+    fun `full transcript is not truncated`() = runTest {
         val messages = (1..40).map { index ->
             MessageEntity(
                 id = "m$index",
@@ -139,12 +150,43 @@ class OutlineGenerationTest {
                 createdAt = index.toLong(),
             )
         }
-        val transcript = consolidator.buildTranscript(messages, maxChars = 5_000)
+        val transcript = consolidator.buildTranscript(messages)
 
-        assertTrue("转录必须被截断到上限内", transcript.length <= 5_000)
-        assertTrue("应提示较早内容被省略", transcript.startsWith("（较早内容已省略）"))
+        assertTrue("应保留最早的消息", transcript.contains("第1条："))
         assertTrue("应保留最后一条消息", transcript.contains("第40条"))
-        assertFalse("不应保留最早的消息", transcript.contains("第1条："))
+        assertFalse("不应该再出现截断提示", transcript.startsWith("（较早内容已省略）"))
+    }
+
+    @Test
+    fun `falls back to database transcript when file write fails`() = runTest {
+        prepareConversation()
+        addRounds(31)
+        transcriptStore.failWrites = true
+
+        assertTrue(consolidator.generateOutlineIfNeeded("c1", ApiSettings()))
+
+        val conversation = conversationDao.get("c1")!!
+        assertTrue("写入失败时数据库要有兜底转录", conversation.transcript.isNotBlank())
+        assertTrue("兜底转录不能超过安全长度", conversation.transcript.length <= 60_000)
+    }
+
+    @Test
+    fun `repair rebuilds full transcript file from messages`() = runTest {
+        prepareConversation()
+        addRounds(31)
+        // 模拟旧版：数据库里只有截断转录，文件不存在
+        val old = conversationDao.get("c1")!!
+        conversationDao.upsert(
+            old.copy(summary = "旧大纲", transcript = "（较早内容已省略）\n旧数据"),
+        )
+
+        consolidator.repairTranscriptsIfMissing()
+
+        val transcript = transcriptStore.read("c1")
+        assertNotNull(transcript)
+        assertTrue(transcript!!.contains("用户：用户问题 0"))
+        assertTrue(transcript.contains("助手：助手回答 30"))
+        assertEquals("", conversationDao.get("c1")!!.transcript)
     }
 
     @Test
@@ -184,6 +226,9 @@ class OutlineGenerationTest {
 
         assertTrue(generated)
         assertTrue("分块后应有多次模型调用", gateway.calls.size > 1)
-        assertTrue("存库转录不超过上限", conversationDao.get("c1")!!.transcript.length <= 60_000)
+        val transcript = transcriptStore.read("c1")
+        assertNotNull(transcript)
+        assertTrue("完整转录应超过 60k，不能再被截断", transcript!!.length > 60_000)
+        assertEquals("", conversationDao.get("c1")!!.transcript)
     }
 }

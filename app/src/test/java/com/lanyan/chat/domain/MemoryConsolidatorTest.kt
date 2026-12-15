@@ -21,7 +21,12 @@ class MemoryConsolidatorTest {
     private val gateway = FakeModelGateway()
     private val chatRepository = ChatRepository(conversationDao, messageDao)
     private val memoryRepository = MemoryRepository(memoryDao)
-    private val consolidator = MemoryConsolidator(memoryRepository, chatRepository, gateway)
+    private val consolidator = MemoryConsolidator(
+        memoryRepository,
+        chatRepository,
+        gateway,
+        FakeOutlineTranscriptStore(),
+    )
 
     // ---------- 记忆提取 ----------
 
