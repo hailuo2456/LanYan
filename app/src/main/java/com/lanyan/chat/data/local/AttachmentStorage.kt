@@ -80,6 +80,22 @@ class AttachmentStorage(private val context: Context) {
         )
     }
 
+    /**
+     * 把一段过长的消息正文直接保存成附件文件（不经过系统文件选择器）。
+     */
+    suspend fun saveGeneratedText(displayName: String, text: String): StoredAttachment = withContext(Dispatchers.IO) {
+        val directory = File(context.filesDir, "attachments").apply { mkdirs() }
+        val safeName = displayName.replace(Regex("[\\\\/:*?\"<>|]"), "_").ifBlank { "长文本.txt" }
+        val destination = File(directory, safeName)
+        destination.writeText(text, Charsets.UTF_8)
+        StoredAttachment(
+            path = destination.absolutePath,
+            displayName = destination.name,
+            sizeBytes = destination.length(),
+            kind = AttachmentKind.TEXT,
+        )
+    }
+
     fun remove(path: String?) {
         if (path.isNullOrBlank()) return
         val directory = File(context.filesDir, "attachments")

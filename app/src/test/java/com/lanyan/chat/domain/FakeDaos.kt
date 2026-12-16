@@ -68,6 +68,7 @@ class FakeConversationDao : ConversationDao {
 
 class FakeMessageDao : MessageDao {
     val rows = mutableListOf<MessageEntity>()
+    val overflowRows = mutableMapOf<String, String>()
 
     override fun observeForConversation(conversationId: String): Flow<List<MessageEntity>> =
         MutableStateFlow(ordered(conversationId))
@@ -93,6 +94,54 @@ class FakeMessageDao : MessageDao {
             it.conversationId == conversationId &&
                 (it.createdAt > createdAt || (it.createdAt == createdAt && it.id > id))
         }
+    }
+
+    override suspend fun overflowMessageIds(): List<String> = overflowRows.keys.toList()
+
+    override suspend fun overflowLength(id: String): Int? = overflowRows[id]?.length
+
+    override suspend fun overflowSlice(id: String, start: Int, count: Int): String? {
+        val text = overflowRows[id] ?: return null
+        val from = (start - 1).coerceAtLeast(0).coerceAtMost(text.length)
+        val to = (from + count).coerceAtMost(text.length)
+        return text.substring(from, to)
+    }
+
+    override suspend fun contentOf(id: String): String? = rows.firstOrNull { it.id == id }?.content
+
+    override suspend fun attachmentPathsOf(id: String): String? =
+        rows.firstOrNull { it.id == id }?.attachmentPaths
+
+    override suspend fun replaceMessageTextIfUnchanged(
+        id: String,
+        expectedContent: String,
+        content: String,
+        attachmentPaths: String,
+    ): Int {
+        val index = rows.indexOfFirst { it.id == id && it.content == expectedContent }
+        if (index < 0) return 0
+        rows[index] = rows[index].copy(content = content, attachmentPaths = attachmentPaths)
+        return 1
+    }
+
+    override suspend fun deleteOverflow(id: String) {
+        overflowRows.remove(id)
+    }
+
+    override suspend fun deleteOverflowForConversation(conversationId: String) {
+        val ids = rows.filter { it.conversationId == conversationId }.map { it.id }.toSet()
+        overflowRows.keys.removeAll { it in ids }
+    }
+
+    override suspend fun deleteOverflowAfter(conversationId: String, createdAt: Long, id: String) {
+        val ids = rows
+            .filter {
+                it.conversationId == conversationId &&
+                    (it.createdAt > createdAt || (it.createdAt == createdAt && it.id > id))
+            }
+            .map { it.id }
+            .toSet()
+        overflowRows.keys.removeAll { it in ids }
     }
 
     override suspend fun deleteForConversation(conversationId: String) {

@@ -77,6 +77,51 @@ interface MessageDao {
     )
     suspend fun deleteAfter(conversationId: String, createdAt: Long, id: String)
 
+    // ---- 超长消息正文溢出表 ----
+
+    @Query("SELECT messageId FROM message_overflow")
+    suspend fun overflowMessageIds(): List<String>
+
+    @Query("SELECT length(content) FROM message_overflow WHERE messageId = :id")
+    suspend fun overflowLength(id: String): Int?
+
+    @Query("SELECT substr(content, :start, :count) FROM message_overflow WHERE messageId = :id")
+    suspend fun overflowSlice(id: String, start: Int, count: Int): String?
+
+    @Query("SELECT content FROM messages WHERE id = :id")
+    suspend fun contentOf(id: String): String?
+
+    @Query("SELECT attachmentPaths FROM messages WHERE id = :id")
+    suspend fun attachmentPathsOf(id: String): String?
+
+    /** 只有消息正文仍是迁移后的预览时才更新，避免覆盖用户在此期间做的编辑。 */
+    @Query(
+        "UPDATE messages SET content = :content, attachmentPaths = :attachmentPaths " +
+            "WHERE id = :id AND content = :expectedContent",
+    )
+    suspend fun replaceMessageTextIfUnchanged(
+        id: String,
+        expectedContent: String,
+        content: String,
+        attachmentPaths: String,
+    ): Int
+
+    @Query("DELETE FROM message_overflow WHERE messageId = :id")
+    suspend fun deleteOverflow(id: String)
+
+    @Query(
+        "DELETE FROM message_overflow WHERE messageId IN " +
+            "(SELECT id FROM messages WHERE conversationId = :conversationId)",
+    )
+    suspend fun deleteOverflowForConversation(conversationId: String)
+
+    @Query(
+        "DELETE FROM message_overflow WHERE messageId IN (" +
+            "SELECT id FROM messages WHERE conversationId = :conversationId " +
+            "AND (createdAt > :createdAt OR (createdAt = :createdAt AND id > :id)))",
+    )
+    suspend fun deleteOverflowAfter(conversationId: String, createdAt: Long, id: String)
+
     @Query("DELETE FROM messages WHERE conversationId = :conversationId")
     suspend fun deleteForConversation(conversationId: String)
 

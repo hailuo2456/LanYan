@@ -130,7 +130,10 @@ import com.lanyan.chat.ui.components.ChatAvatar
 import com.lanyan.chat.ui.components.ConversationDrawer
 import com.lanyan.chat.ui.components.ConversationSettingsDialog
 import com.lanyan.chat.ui.components.MessageContent
+import com.lanyan.chat.ui.components.splitForDisplay
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 private const val MAX_ATTACHMENTS = 3
@@ -849,6 +852,7 @@ private fun MessageItem(
         message.attachmentPaths.split('\n').filter { it.isNotBlank() }.map { File(it) }
     }
     var viewingImage by remember { mutableStateOf<File?>(null) }
+    var viewingAttachment by remember { mutableStateOf<File?>(null) }
     if (isUser) {
         // 限制气泡最大宽度：左边不越过 AI 头像所在的列，长消息自动换行
         BoxWithConstraints(modifier = modifier) {
@@ -893,35 +897,10 @@ private fun MessageItem(
                                 }
                             }
                         }
-                        if (attachmentFiles.isNotEmpty()) {
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                attachmentFiles.forEach { file ->
-                                    Surface(
-                                        shape = RoundedCornerShape(appStyle.radiusSmall),
-                                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f),
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Icon(
-                                                Icons.Rounded.Description,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(15.dp),
-                                                tint = MaterialTheme.colorScheme.primary,
-                                            )
-                                            Spacer(Modifier.width(6.dp))
-                                            Text(
-                                                file.name,
-                                                style = MaterialTheme.typography.labelMedium,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        MessageAttachmentChips(
+                            files = attachmentFiles,
+                            onOpen = { viewingAttachment = it },
+                        )
                         if (message.content.isNotBlank()) {
                             MessageContent(message.content)
                         }
@@ -971,6 +950,10 @@ private fun MessageItem(
                         )
                     }
                 }
+                MessageAttachmentChips(
+                    files = attachmentFiles,
+                    onOpen = { viewingAttachment = it },
+                )
                 if (message.content.isBlank() && message.status == DeliveryStatus.STREAMING) {
                     if (message.reasoning.isBlank()) {
                         Text(
@@ -1020,7 +1003,133 @@ private fun MessageItem(
     viewingImage?.let { file ->
         ImageViewerDialog(file = file, onDismiss = { viewingImage = null })
     }
+    viewingAttachment?.let { file ->
+        TextAttachmentDialog(file = file, onDismiss = { viewingAttachment = null })
+    }
 }
+
+/** 消息上的附件卡片，点开可查看文本内容。 */
+@Composable
+private fun MessageAttachmentChips(files: List<File>, onOpen: (File) -> Unit) {
+    if (files.isEmpty()) return
+    val appStyle = LocalAppStyle.current
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        files.forEach { file ->
+            Surface(
+                shape = RoundedCornerShape(appStyle.radiusSmall),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f),
+                modifier = Modifier.clickable { onOpen(file) },
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        Icons.Rounded.Description,
+                        contentDescription = null,
+                        modifier = Modifier.size(15.dp),
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        file.name,
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 文本附件查看器：点消息上的附件卡片打开，长文本自动分块渲染。 */
+@Composable
+private fun TextAttachmentDialog(file: File, onDismiss: () -> Unit) {
+    var text by remember(file.path) { mutableStateOf<String?>(null) }
+    var truncated by remember(file.path) { mutableStateOf(false) }
+    var loading by remember(file.path) { mutableStateOf(true) }
+    LaunchedEffect(file.path) {
+        val loaded = withContext(Dispatchers.IO) { readTextCapped(file) }
+        text = loaded?.first
+        truncated = loaded?.second ?: false
+        loading = false
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(file.name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+        text = {
+            Column {
+                if (loading) {
+                    Text(
+                        "正在读取…",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else if (text.isNullOrEmpty()) {
+                    Text(
+                        "无法读取这个附件（可能不是文本文件）。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    if (truncated) {
+                        Text(
+                            "附件较长，这里只显示前面一部分；完整文件仍保存在手机上。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(bottom = 4.dp),
+                        )
+                    }
+                    if ((text?.length ?: 0) > 100_000) {
+                        Text(
+                            "内容较长，复制只包含前 10 万字。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(bottom = 4.dp),
+                        )
+                    }
+                    val chunks = remember(text) { splitForDisplay(text.orEmpty()) }
+                    LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
+                        items(chunks) { part ->
+                            SelectionContainer {
+                                Text(
+                                    text = part,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            val clipboard = LocalClipboardManager.current
+            val copyText = text?.take(100_000)
+            TextButton(
+                onClick = { copyText?.let { clipboard.setText(AnnotatedString(it)) } },
+                enabled = !copyText.isNullOrEmpty(),
+            ) { Text("复制") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
+    )
+}
+
+/** 读取文本附件，最多读 200 万字符，避免超大文件直接把界面撑爆。 */
+private fun readTextCapped(file: File, maxChars: Int = 2_000_000): Pair<String, Boolean>? = runCatching {
+    file.inputStream().bufferedReader(Charsets.UTF_8).use { reader ->
+        val builder = StringBuilder()
+        val buffer = CharArray(8192)
+        while (builder.length < maxChars) {
+            val wanted = minOf(buffer.size, maxChars - builder.length)
+            val read = reader.read(buffer, 0, wanted)
+            if (read <= 0) break
+            builder.append(buffer, 0, read)
+        }
+        builder.toString() to (builder.length >= maxChars)
+    }
+}.getOrNull()
 
 /**
  * 思考过程折叠块。

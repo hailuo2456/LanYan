@@ -1,8 +1,10 @@
 package com.lanyan.chat.data.archive
 
+import com.lanyan.chat.data.local.AttachmentStorage
 import com.lanyan.chat.data.local.ConversationEntity
 import com.lanyan.chat.data.local.LanYanDatabase
 import com.lanyan.chat.data.local.MessageEntity
+import com.lanyan.chat.data.local.MessageTextPacker
 import com.lanyan.chat.data.model.MessageRole
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -222,9 +224,17 @@ class DeepseekShareClient(
             // 标记为已自动命名，避免导入后又被 AI 改名
             autoTitled = true,
         )
+        val attachmentStorage = AttachmentStorage(context)
+        val storedMessages = messages.map { message ->
+            MessageTextPacker.packMessage(
+                message = message,
+                attachmentStorage = attachmentStorage,
+                replaceAutoAttachments = false,
+            )
+        }
         database.conversationDao().upsert(conversation)
-        messages.forEach { database.messageDao().upsert(it) }
+        storedMessages.forEach { database.messageDao().upsert(it) }
 
-        ImportResult(conversationId, title, messages.size)
+        ImportResult(conversationId, title, storedMessages.size)
     }
 }

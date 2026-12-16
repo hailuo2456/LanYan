@@ -7,8 +7,10 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.lanyan.chat.AppContainer
 import com.lanyan.chat.data.local.ConversationEntity
+import com.lanyan.chat.data.local.LongMessageText
 import com.lanyan.chat.data.local.MemoryEntity
 import com.lanyan.chat.data.local.MessageEntity
+import com.lanyan.chat.data.local.MessageTextPacker
 import com.lanyan.chat.data.model.ApiSettings
 import com.lanyan.chat.data.model.AvatarSettings
 import com.lanyan.chat.data.model.DeliveryStatus
@@ -82,6 +84,10 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
             // 旧版的原文转录存在数据库里且可能被截断；启动时从消息表重建完整文件
             runCatching { container.memoryConsolidator.repairTranscriptsIfMissing() }
         }
+        viewModelScope.launch(Dispatchers.IO) {
+            // 旧版超长消息正文已被 v10 迁移挪进 message_overflow，这里转成附件文件
+            runCatching { container.messageTextOverflowRepair.convertPending() }
+        }
         viewModelScope.launch {
             container.chatRepository.conversations.collect { conversations ->
                 _uiState.update { state ->
@@ -134,6 +140,10 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     ) {
         val text = rawText.trim()
         if ((text.isBlank() && imageUris.isEmpty() && attachmentUris.isEmpty()) || _uiState.value.sending) return
+        if (text.length > LongMessageText.MAX_INPUT_CHARS) {
+            showNotice("单条消息最多 ${LongMessageText.MAX_INPUT_CHARS} 字符，更长内容请拆分后发送")
+            return
+        }
         val settings = _uiState.value.settings
         val configured = settings.resolveProfile()
             ?.let { it.baseUrl.isNotBlank() && it.modelName.isNotBlank() }
@@ -162,9 +172,14 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                     showNotice("图片与文件读取失败，请重新选择")
                     return@launch
                 }
+                // 超长正文转成附件，避免写入 messages 表后撑爆 CursorWindow
+                val (messageText, attachmentPaths) = packLongMessageText(
+                    rawText = text,
+                    existingAttachmentPaths = importedAttachments.joinToString("\n") { it.path },
+                )
                 val conversation = currentConversationId.value
                     ?.let { container.chatRepository.getConversation(it) }
-                    ?: container.chatRepository.createConversation(text.ifBlank { "图片对话" }).also { created ->
+                    ?: container.chatRepository.createConversation(messageText.ifBlank { "图片对话" }).also { created ->
                         val draft = _uiState.value
                         if (draft.draftAiAvatar != null) {
                             container.chatRepository.setConversationAiAvatar(created.id, draft.draftAiAvatar)
@@ -192,9 +207,9 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 container.chatRepository.saveMessage(
                     ChatRepository.userMessage(
                         conversationId = conversation.id,
-                        content = text,
+                        content = messageText,
                         imagePaths = importedImages,
-                        attachmentPaths = importedAttachments.map { it.path },
+                        attachmentPaths = attachmentPaths.split('\n').filter { it.isNotBlank() },
                     ),
                 )
                 container.chatRepository.touchConversation(conversation.id)
@@ -272,7 +287,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 )
                 if (truncationWarning != null) showNotice(truncationWarning!!)
                 container.chatRepository.touchConversation(conversation.id)
-                scheduleMaintenance(conversation.id, text, effectiveSettings)
+                scheduleMaintenance(conversation.id, messageText, effectiveSettings)
             } catch (cancelled: CancellationException) {
                 withContext(NonCancellable) {
                     pending?.let { message ->
@@ -323,6 +338,10 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     fun editUserMessage(messageId: String, newText: String) {
         val text = newText.trim()
         if (text.isBlank() || _uiState.value.sending) return
+        if (text.length > LongMessageText.MAX_INPUT_CHARS) {
+            showNotice("单条消息最多 ${LongMessageText.MAX_INPUT_CHARS} 字符，更长内容请拆分后发送")
+            return
+        }
         val conversationId = currentConversationId.value ?: return
         val baseSettings = _uiState.value.settings
         maintenanceJob?.cancel()
@@ -342,7 +361,16 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 val index = all.indexOfFirst { it.id == messageId }
                 if (index < 0) return@launch
                 val target = all[index]
-                val edited = target.copy(content = text, errorText = null)
+                // 编辑会把这条消息的旧正文/旧自动附件替换掉，先清理可能残留的溢出内容
+                container.chatRepository.deleteMessageOverflow(messageId)
+                container.chatRepository.deleteMessageOverflowAfter(conversationId, target.createdAt, target.id)
+                // 超长正文转成附件；短文本则保持原样
+                val (messageText, attachmentPaths) = packLongMessageText(text, target.attachmentPaths)
+                val edited = target.copy(
+                    content = messageText,
+                    errorText = null,
+                    attachmentPaths = attachmentPaths,
+                )
                 container.chatRepository.updateMessage(edited)
                 // 一次 SQL 删除后续消息。逐条删除会让 messages 的 Flow 每删一条就全量重查刷新一次，
                 // 超长对话会变成几千次全量刷新，直接卡死甚至 OOM 闪退。
@@ -433,7 +461,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 // 编辑后摘要已被清空，强制重建一次（长会话走大纲，短会话走普通摘要）
                 scheduleMaintenance(
                     conversationId = conversationId,
-                    userText = text,
+                    userText = messageText,
                     settings = effective,
                     forceSummary = true,
                 )
@@ -548,6 +576,21 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     /**
+     * 单条消息正文过长时转成自动附件，返回（数据库里保存的内容, 附件路径列表）。
+     *
+     * 编辑消息时会顺带删除旧的自动附件，避免旧长文本残留。
+     */
+    private suspend fun packLongMessageText(
+        rawText: String,
+        existingAttachmentPaths: String,
+    ): Pair<String, String> = MessageTextPacker.pack(
+        rawText = rawText,
+        existingAttachmentPaths = existingAttachmentPaths,
+        attachmentStorage = container.attachmentStorage,
+        replaceAutoAttachments = true,
+    )
+
+    /**
      * 一次回复结束后运行的后台维护：自动标题、长会话大纲、摘要与长期记忆提取。
      *
      * 修改消息后也走这里；[forceSummary] 为 true 时即使没到间隔也会重建摘要，
@@ -631,6 +674,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
             val attachments = container.chatRepository.currentMessages(conversation.id)
                 .flatMap { it.attachmentPaths.split('\n') }
                 .filter { it.isNotBlank() }
+            container.chatRepository.deleteMessageOverflowForConversation(conversation.id)
             container.chatRepository.deleteConversation(conversation)
             container.outlineTranscriptStore.delete(conversation.id)
             container.avatarStorage.removeStoredAvatar(conversation.aiAvatarPath)

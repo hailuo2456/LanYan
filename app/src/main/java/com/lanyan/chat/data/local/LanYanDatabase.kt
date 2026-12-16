@@ -6,8 +6,8 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [ConversationEntity::class, MessageEntity::class, MemoryEntity::class],
-    version = 9,
+    entities = [ConversationEntity::class, MessageEntity::class, MessageOverflowEntity::class, MemoryEntity::class],
+    version = 10,
     exportSchema = true,
 )
 abstract class LanYanDatabase : RoomDatabase() {
@@ -82,6 +82,30 @@ abstract class LanYanDatabase : RoomDatabase() {
                 db.execSQL(
                     "UPDATE conversations SET outlinePrompt = substr(outlinePrompt, 1, 25000) " +
                         "WHERE length(outlinePrompt) > 25000",
+                )
+            }
+        }
+
+        /**
+         * 把超长的消息正文挪到 message_overflow，messages 里只保留短预览。
+         *
+         * 单条消息正文超过 20 万字符时，整行可能超过 SQLite CursorWindow 限制，
+         * `SELECT * FROM messages` 会直接抛 IllegalStateException（真机崩溃日志已确认）。
+         * 真正的附件文件由应用启动后的后台任务从 message_overflow 分块读取并生成。
+         */
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `message_overflow` " +
+                        "(`messageId` TEXT NOT NULL, `content` TEXT NOT NULL, PRIMARY KEY(`messageId`))",
+                )
+                db.execSQL(
+                    "INSERT INTO message_overflow(messageId, content) SELECT id, content FROM messages " +
+                        "WHERE length(content) > ${LongMessageText.MAX_INLINE_CHARS}",
+                )
+                db.execSQL(
+                    "UPDATE messages SET content = substr(content, 1, 500) || '${LongMessageText.NOTE_TRANSFERRING}' " +
+                        "WHERE length(content) > ${LongMessageText.MAX_INLINE_CHARS}",
                 )
             }
         }

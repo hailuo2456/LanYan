@@ -12,6 +12,7 @@ import com.lanyan.chat.data.local.ChatImageStorage
 import com.lanyan.chat.data.local.CrashLogger
 import com.lanyan.chat.data.local.FileOutlineTranscriptStore
 import com.lanyan.chat.data.local.LanYanDatabase
+import com.lanyan.chat.data.local.MessageTextOverflowRepair
 import com.lanyan.chat.data.local.SettingsStore
 import com.lanyan.chat.data.remote.OpenAiClient
 import com.lanyan.chat.data.repository.ChatRepository
@@ -48,6 +49,7 @@ class AppContainer(context: android.content.Context) {
         LanYanDatabase.MIGRATION_6_7,
         LanYanDatabase.MIGRATION_7_8,
         LanYanDatabase.MIGRATION_8_9,
+        LanYanDatabase.MIGRATION_9_10,
     ).build()
 
     val settingsStore = SettingsStore(context)
@@ -60,12 +62,19 @@ class AppContainer(context: android.content.Context) {
     val modelGateway = OpenAiClient()
     val memoryEngine = MemoryEngine(memoryRepository, AttachmentReader())
     val outlineTranscriptStore = FileOutlineTranscriptStore(context)
+    val messageTextOverflowRepair = MessageTextOverflowRepair(
+        messageDao = database.messageDao(),
+        writeAttachment = { fileName, text ->
+            attachmentStorage.saveGeneratedText(fileName, text).path
+        },
+        removeAttachment = { path -> attachmentStorage.remove(path) },
+    )
     val memoryConsolidator = MemoryConsolidator(memoryRepository, chatRepository, modelGateway, outlineTranscriptStore)
     val suggestionEngine = SuggestionEngine(modelGateway)
-    val chatExportService = ChatExportService(appContext, database, "1.11.3")
+    val chatExportService = ChatExportService(appContext, database, "1.11.4")
     val chatImportService = ChatImportService(appContext, database)
     val deepseekShareClient = DeepseekShareClient(appContext, database)
-    val updateChecker = UpdateChecker(currentVersionName = "1.11.3")
+    val updateChecker = UpdateChecker(currentVersionName = "1.11.4")
     val apkDownloader = com.lanyan.chat.data.update.ApkDownloader(appContext)
     val apkInstaller = com.lanyan.chat.data.update.ApkInstaller(appContext)
 }

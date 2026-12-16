@@ -64,6 +64,19 @@ data class MessageEntity(
     val senderName: String? = null,
 )
 
+/**
+ * 超长消息正文的临时溢出存储。
+ *
+ * 数据库 v9→v10 迁移时，把内容超过 [LongMessageText.MAX_INLINE_CHARS] 的消息正文
+ * 挪到这里，messages.content 只保留短预览，避免 CursorWindow 读取崩溃。
+ * 启动后由后台任务把它转成附件文件，再从这里删除。
+ */
+@Entity(tableName = "message_overflow")
+data class MessageOverflowEntity(
+    @PrimaryKey val messageId: String,
+    val content: String,
+)
+
 @Entity(
     tableName = "memories",
     indices = [Index("updatedAt"), Index("sourceConversationId")],

@@ -54,6 +54,14 @@ class ChatRepository(
     suspend fun deleteMessagesAfter(conversationId: String, createdAt: Long, id: String) =
         messageDao.deleteAfter(conversationId, createdAt, id)
 
+    suspend fun deleteMessageOverflow(messageId: String) = messageDao.deleteOverflow(messageId)
+
+    suspend fun deleteMessageOverflowAfter(conversationId: String, createdAt: Long, id: String) =
+        messageDao.deleteOverflowAfter(conversationId, createdAt, id)
+
+    suspend fun deleteMessageOverflowForConversation(conversationId: String) =
+        messageDao.deleteOverflowForConversation(conversationId)
+
     suspend fun touchConversation(id: String) {
         conversationDao.get(id)?.let { conversationDao.update(it.copy(updatedAt = System.currentTimeMillis())) }
     }

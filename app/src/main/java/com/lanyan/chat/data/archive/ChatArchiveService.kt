@@ -6,9 +6,11 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.room.Room
+import com.lanyan.chat.data.local.AttachmentStorage
 import com.lanyan.chat.data.local.ConversationEntity
 import com.lanyan.chat.data.local.LanYanDatabase
 import com.lanyan.chat.data.local.MessageEntity
+import com.lanyan.chat.data.local.MessageTextPacker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -137,9 +139,17 @@ class ChatImportService(
                 newConversationId = newId,
             )
 
+            val attachmentStorage = AttachmentStorage(context)
+            val storedMessages = messages.map { message ->
+                MessageTextPacker.packMessage(
+                    message = message,
+                    attachmentStorage = attachmentStorage,
+                    replaceAutoAttachments = false,
+                )
+            }
             database.conversationDao().upsert(conversation)
-            messages.forEach { database.messageDao().upsert(it) }
-            ImportResult(newId, conversation.title, messages.size)
+            storedMessages.forEach { database.messageDao().upsert(it) }
+            ImportResult(newId, conversation.title, storedMessages.size)
         } finally {
             workDir.deleteRecursively()
         }
