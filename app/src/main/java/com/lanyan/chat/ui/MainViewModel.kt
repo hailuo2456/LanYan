@@ -1152,6 +1152,22 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    /** 手动重新生成会话摘要（长会话重建大纲，短会话从头重写摘要）。 */
+    fun regenerateSummary(conversationId: String) {
+        showNotice("正在重新生成摘要…")
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val settings = _uiState.value.settings
+                val conversation = container.chatRepository.getConversation(conversationId) ?: return@launch
+                val effective = settings.withProfile(settings.resolveProfile(conversation.modelProfileId))
+                val generated = container.memoryConsolidator.regenerateSummary(conversationId, effective)
+                showNotice(if (generated) "摘要已重新生成" else "消息太少，暂时无法生成摘要")
+            } catch (error: Exception) {
+                showNotice(error.message ?: "生成摘要失败")
+            }
+        }
+    }
+
     fun dismissNotice() = _uiState.update { it.copy(notice = null) }
 
     /** 导出单个对话为 zip，落在系统下载目录。 */

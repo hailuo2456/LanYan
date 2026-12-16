@@ -51,6 +51,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lanyan.chat.data.local.ConversationEntity
 import com.lanyan.chat.data.local.MemoryEntity
@@ -71,6 +72,7 @@ fun MemoryScreen(
     onDelete: (MemoryEntity) -> Unit,
     onClear: () -> Unit,
     onClearSummary: (String) -> Unit,
+    onRegenerateSummary: (String) -> Unit,
     onDismissNotice: () -> Unit,
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -150,9 +152,9 @@ fun MemoryScreen(
                 } else {
                     val summaries = state.conversations.filter { it.summary.isNotBlank() }
                     Text(
-                        "清除摘要将无法回复，请谨慎处理",
+                        "摘要可以随时重新生成；清除后原始消息仍然保留。",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 12.dp),
                     )
                     LazyColumn(
@@ -167,8 +169,15 @@ fun MemoryScreen(
                             ) {
                                 Column(modifier = Modifier.padding(16.dp)) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(conversation.title, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                                        TextButton(onClick = { clearingSummary = conversation }) { Text("清除摘要") }
+                                        Text(
+                                            conversation.title,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        TextButton(onClick = { onRegenerateSummary(conversation.id) }) { Text("重新生成") }
+                                        TextButton(onClick = { clearingSummary = conversation }) { Text("清除") }
                                     }
                                     Text(conversation.summary, style = MaterialTheme.typography.bodyMedium)
                                     Text(

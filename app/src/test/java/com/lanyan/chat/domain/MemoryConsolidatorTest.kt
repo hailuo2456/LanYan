@@ -134,6 +134,20 @@ class MemoryConsolidatorTest {
     }
 
     @Test
+    fun `regenerate summary rewrites from scratch even when up to date`() = runTest {
+        conversation(id = "c1")
+        repeat(20) { index -> messageDao.upsert(turn("c1", index)) }
+        assertTrue(consolidator.summarizeIfNeeded("c1", ApiSettings()))
+        assertEquals("模拟摘要", conversationDao.get("c1")!!.summary)
+
+        gateway.nextReply = "新的摘要"
+        val regenerated = consolidator.regenerateSummary("c1", ApiSettings())
+
+        assertTrue(regenerated)
+        assertEquals("新的摘要", conversationDao.get("c1")!!.summary)
+    }
+
+    @Test
     fun `forty messages fold the early ones and keep the recent four`() = runTest {
         conversation(id = "c1")
         repeat(20) { index -> messageDao.upsert(turn("c1", index)) }

@@ -125,6 +125,7 @@ class MainActivity : ComponentActivity() {
                                 onDelete = mainViewModel::deleteMemory,
                                 onClear = mainViewModel::clearMemories,
                                 onClearSummary = mainViewModel::clearSummary,
+                                onRegenerateSummary = mainViewModel::regenerateSummary,
                                 onDismissNotice = mainViewModel::dismissNotice,
                             )
                         }

@@ -55,6 +55,7 @@ class MemoryConsolidator(
         conversationId: String,
         settings: ApiSettings,
         force: Boolean = false,
+        fromScratch: Boolean = false,
     ): Boolean {
         val conversation = chatRepository.getConversation(conversationId)
         // 只统计能进入上下文的消息（与 MemoryEngine 保持同一口径）：
@@ -63,9 +64,13 @@ class MemoryConsolidator(
         val messages = chatRepository.currentMessages(conversationId).countableForContext()
         // 对话轮数超过阈值后由大纲机制接管，不再走普通摘要，避免两套机制互相覆盖
         if (messages.count { it.role == MessageRole.USER } > OUTLINE_ROUND_THRESHOLD) return false
-        val existing = messages
-            .take(conversation?.summarizedMessageCount ?: 0)
-            .count { it.content.isNotBlank() || it.imagePaths.isNotBlank() }
+        val existing = if (fromScratch) {
+            0
+        } else {
+            messages
+                .take(conversation?.summarizedMessageCount ?: 0)
+                .count { it.content.isNotBlank() || it.imagePaths.isNotBlank() }
+        }
         if (!force && (messages.size - existing < SUMMARY_INTERVAL || messages.size <= KEEP_RECENT)) return false
         if (messages.size <= KEEP_RECENT) return false
 
@@ -82,7 +87,7 @@ class MemoryConsolidator(
 
         val toSummarize = messages.take(end).drop(existing)
         if (toSummarize.isEmpty()) return false
-        val oldSummary = conversation?.summary.orEmpty()
+        val oldSummary = if (fromScratch) "" else conversation?.summary.orEmpty()
         val transcript = toSummarize.joinToString("\n") { message ->
             val speaker = if (message.role == MessageRole.USER) "用户" else "助手"
             val text = message.content.ifBlank { "（图片）" }
@@ -104,6 +109,21 @@ class MemoryConsolidator(
         )
         chatRepository.updateSummary(conversationId, summary, end)
         return true
+    }
+
+    /**
+     * 手动重新生成摘要。
+     *
+     * 长会话（>30 轮）重建大纲；短会话从全部消息重写普通摘要，忽略已经折叠的条数。
+     */
+    suspend fun regenerateSummary(conversationId: String, settings: ApiSettings): Boolean {
+        val messages = chatRepository.currentMessages(conversationId).countableForContext()
+        val rounds = messages.count { it.role == MessageRole.USER }
+        return if (rounds > OUTLINE_ROUND_THRESHOLD) {
+            generateOutlineIfNeeded(conversationId, settings, force = true)
+        } else {
+            summarizeIfNeeded(conversationId, settings, force = true, fromScratch = true)
+        }
     }
 
     /**
