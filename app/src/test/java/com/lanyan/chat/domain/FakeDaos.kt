@@ -88,6 +88,13 @@ class FakeMessageDao : MessageDao {
         rows.removeAll { it.id == message.id }
     }
 
+    override suspend fun deleteAfter(conversationId: String, createdAt: Long, id: String) {
+        rows.removeAll {
+            it.conversationId == conversationId &&
+                (it.createdAt > createdAt || (it.createdAt == createdAt && it.id > id))
+        }
+    }
+
     override suspend fun deleteForConversation(conversationId: String) {
         rows.removeAll { it.conversationId == conversationId }
     }

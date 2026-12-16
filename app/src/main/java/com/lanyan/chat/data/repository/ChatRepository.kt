@@ -51,6 +51,9 @@ class ChatRepository(
 
     suspend fun deleteMessage(message: MessageEntity) = messageDao.delete(message)
 
+    suspend fun deleteMessagesAfter(conversationId: String, createdAt: Long, id: String) =
+        messageDao.deleteAfter(conversationId, createdAt, id)
+
     suspend fun touchConversation(id: String) {
         conversationDao.get(id)?.let { conversationDao.update(it.copy(updatedAt = System.currentTimeMillis())) }
     }

@@ -336,11 +336,17 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                     showNotice("群组对话暂不支持修改单条消息")
                     return@launch
                 }
-                val all = container.chatRepository.currentMessages(conversationId)
+                // 优先复用界面已加载的消息，避免超长对话再全量读一份（内存翻倍）
+                val cached = _uiState.value.messages
+                val all = if (cached.isNotEmpty()) cached else container.chatRepository.currentMessages(conversationId)
                 val index = all.indexOfFirst { it.id == messageId }
                 if (index < 0) return@launch
-                container.chatRepository.updateMessage(all[index].copy(content = text, errorText = null))
-                all.drop(index + 1).forEach { container.chatRepository.deleteMessage(it) }
+                val target = all[index]
+                val edited = target.copy(content = text, errorText = null)
+                container.chatRepository.updateMessage(edited)
+                // 一次 SQL 删除后续消息。逐条删除会让 messages 的 Flow 每删一条就全量重查刷新一次，
+                // 超长对话会变成几千次全量刷新，直接卡死甚至 OOM 闪退。
+                container.chatRepository.deleteMessagesAfter(conversationId, target.createdAt, target.id)
                 container.chatRepository.clearSummary(conversationId)
                 // 旧大纲对应的转录文件也失效了，避免编辑后还读到包含已删除消息的旧转录
                 container.outlineTranscriptStore.delete(conversationId)
@@ -349,6 +355,8 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 val effective = baseSettings.withProfile(
                     baseSettings.resolveProfile(conversation.modelProfileId),
                 ).copy(memoryEnabled = memoryEnabled)
+                // 删除后的消息就是“原消息之前的内容 + 编辑后的这条”，不必再全量读一遍数据库
+                val remaining = all.subList(0, index) + edited
                 // 记忆检索与附件读取是 CPU / IO 工作，不要占用主线程
                 val prompt = withContext(Dispatchers.IO) {
                     container.memoryEngine.prepare(
@@ -360,7 +368,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                             transcript = "",
                             outlinePrompt = "",
                         ),
-                        messages = container.chatRepository.currentMessages(conversationId),
+                        messages = remaining,
                         settings = effective,
                     )
                 }

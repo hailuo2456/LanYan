@@ -70,6 +70,13 @@ interface MessageDao {
     @Delete
     suspend fun delete(message: MessageEntity)
 
+    /** 一次删除某条消息之后的所有消息（排序口径与 observeForConversation 一致）。 */
+    @Query(
+        "DELETE FROM messages WHERE conversationId = :conversationId " +
+            "AND (createdAt > :createdAt OR (createdAt = :createdAt AND id > :id))",
+    )
+    suspend fun deleteAfter(conversationId: String, createdAt: Long, id: String)
+
     @Query("DELETE FROM messages WHERE conversationId = :conversationId")
     suspend fun deleteForConversation(conversationId: String)
 

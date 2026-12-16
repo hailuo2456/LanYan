@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -73,10 +74,14 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.lanyan.chat.data.archive.DeepseekShareParser
 import com.lanyan.chat.data.local.ConversationEntity
+import com.lanyan.chat.data.local.CrashLogger
 import com.lanyan.chat.data.model.ApiSettings
 import com.lanyan.chat.data.model.ModelProfile
 import com.lanyan.chat.data.model.ReasoningEffort
@@ -121,6 +126,7 @@ fun SettingsScreen(
     onDismissNotice: () -> Unit,
 ) {
     val appStyle = LocalAppStyle.current
+    val context = LocalContext.current
     val loadedSettings = state.settings
     var form by remember {
         mutableStateOf(
@@ -157,6 +163,8 @@ fun SettingsScreen(
     var showAdvanced by remember { mutableStateOf(false) }
     var showCustomThemeEditor by remember { mutableStateOf(false) }
     var customThemeDraft by remember { mutableStateOf("") }
+    var showCrashLog by remember { mutableStateOf(false) }
+    var crashLogText by remember { mutableStateOf("") }
     var pendingExportId by remember { mutableStateOf<String?>(null) }
     val importPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) onImportChat(uri)
@@ -579,7 +587,7 @@ fun SettingsScreen(
 
                 SettingsSection(
                     title = "关于",
-                    description = "当前版本 v1.11.2 · 开源地址 github.com/hailuo2456/LanYan",
+                    description = "当前版本 v1.11.3 · 开源地址 github.com/hailuo2456/LanYan",
                 ) {
                     OutlinedButton(
                         onClick = onCheckUpdate,
@@ -664,6 +672,16 @@ fun SettingsScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                    }
+                    if (CrashLogger.hasLog(context)) {
+                        Spacer(Modifier.height(12.dp))
+                        OutlinedButton(
+                            onClick = {
+                                crashLogText = CrashLogger.read(context).orEmpty()
+                                showCrashLog = true
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text("查看上次崩溃日志") }
                     }
                 }
 
@@ -794,6 +812,27 @@ fun SettingsScreen(
                 ) { Text("保存") }
             },
             dismissButton = { TextButton(onClick = { showCustomThemeEditor = false }) { Text("取消") } },
+        )
+    }
+
+    if (showCrashLog) {
+        AlertDialog(
+            onDismissRequest = { showCrashLog = false },
+            title = { Text("上次崩溃日志") },
+            text = {
+                SelectionContainer {
+                    Text(
+                        text = crashLogText.ifBlank { "暂无内容" },
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState()),
+                    )
+                }
+            },
+            confirmButton = {
+                val clipboard = LocalClipboardManager.current
+                TextButton(onClick = { clipboard.setText(AnnotatedString(crashLogText)) }) { Text("复制") }
+            },
+            dismissButton = { TextButton(onClick = { showCrashLog = false }) { Text("关闭") } },
         )
     }
 }

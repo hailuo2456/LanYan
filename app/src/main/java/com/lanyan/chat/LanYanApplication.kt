@@ -9,6 +9,7 @@ import com.lanyan.chat.data.local.AttachmentStorage
 import com.lanyan.chat.data.local.AvatarStorage
 import com.lanyan.chat.data.local.BackgroundStorage
 import com.lanyan.chat.data.local.ChatImageStorage
+import com.lanyan.chat.data.local.CrashLogger
 import com.lanyan.chat.data.local.FileOutlineTranscriptStore
 import com.lanyan.chat.data.local.LanYanDatabase
 import com.lanyan.chat.data.local.SettingsStore
@@ -27,6 +28,7 @@ class LanYanApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        CrashLogger.install(this)
         container = AppContainer(this)
     }
 }
@@ -60,10 +62,10 @@ class AppContainer(context: android.content.Context) {
     val outlineTranscriptStore = FileOutlineTranscriptStore(context)
     val memoryConsolidator = MemoryConsolidator(memoryRepository, chatRepository, modelGateway, outlineTranscriptStore)
     val suggestionEngine = SuggestionEngine(modelGateway)
-    val chatExportService = ChatExportService(appContext, database, "1.11.2")
+    val chatExportService = ChatExportService(appContext, database, "1.11.3")
     val chatImportService = ChatImportService(appContext, database)
     val deepseekShareClient = DeepseekShareClient(appContext, database)
-    val updateChecker = UpdateChecker(currentVersionName = "1.11.2")
+    val updateChecker = UpdateChecker(currentVersionName = "1.11.3")
     val apkDownloader = com.lanyan.chat.data.update.ApkDownloader(appContext)
     val apkInstaller = com.lanyan.chat.data.update.ApkInstaller(appContext)
 }
