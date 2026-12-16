@@ -18,7 +18,16 @@ class MemoryEngine(
         messages: List<MessageEntity>,
         settings: ApiSettings,
     ): PreparedPrompt {
-        val userQuery = messages.lastOrNull { it.role == MessageRole.USER }?.content.orEmpty()
+        val rawQuery = messages.lastOrNull { it.role == MessageRole.USER }?.content.orEmpty()
+        // 长文本可能有数十万字符；记忆检索会做分词，不能把整段原样丢进去，
+        // 否则会产生海量中间字符串，卡顿甚至 OOM。首尾各取一部分即可覆盖主题。
+        val userQuery = if (rawQuery.length <= MAX_MEMORY_QUERY_CHARS) {
+            rawQuery
+        } else {
+            rawQuery.take(MAX_MEMORY_QUERY_CHARS / 2) +
+                "\n" +
+                rawQuery.takeLast(MAX_MEMORY_QUERY_CHARS / 2)
+        }
         val relevantMemories = if (settings.memoryEnabled) {
             MemoryRetriever.retrieve(userQuery, memoryRepository.enabledMemories())
         } else {
@@ -95,5 +104,8 @@ class MemoryEngine(
          * 超出的历史附件只保留文件名占位，避免老文件把新问题的额度挤占干净。
          */
         const val ATTACHMENT_CHAR_BUDGET = 80_000
+
+        /** 记忆检索使用的查询长度上限（长消息取首尾各一半）。 */
+        const val MAX_MEMORY_QUERY_CHARS = 4_000
     }
 }

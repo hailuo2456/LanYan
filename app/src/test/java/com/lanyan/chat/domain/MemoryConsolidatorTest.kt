@@ -122,6 +122,18 @@ class MemoryConsolidatorTest {
     }
 
     @Test
+    fun `force regenerates summary even below the interval`() = runTest {
+        conversation(id = "c1")
+        repeat(6) { index -> messageDao.upsert(turn("c1", index)) }
+
+        assertFalse("未到间隔时不会自动生成", consolidator.summarizeIfNeeded("c1", ApiSettings()))
+        val summarized = consolidator.summarizeIfNeeded("c1", ApiSettings(), force = true)
+
+        assertTrue(summarized)
+        assertEquals("模拟摘要", conversationDao.get("c1")!!.summary)
+    }
+
+    @Test
     fun `forty messages fold the early ones and keep the recent four`() = runTest {
         conversation(id = "c1")
         repeat(20) { index -> messageDao.upsert(turn("c1", index)) }

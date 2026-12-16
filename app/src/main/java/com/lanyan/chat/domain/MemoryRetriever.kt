@@ -33,7 +33,8 @@ object MemoryRetriever {
     }
 
     fun tokens(text: String): Set<String> {
-        val normalized = text.lowercase()
+        // 防御性上限：调用方可能传入超长文本，分词会产生大量中间字符串
+        val normalized = text.take(MAX_TOKENIZE_CHARS).lowercase()
         val words = Regex("[a-z0-9_]{2,}").findAll(normalized).map { it.value }.toSet()
         val chinese = Regex("[\\u4e00-\\u9fff]+").findAll(normalized)
             .flatMap { match ->
@@ -45,6 +46,9 @@ object MemoryRetriever {
             .toSet()
         return words + chinese
     }
+
+    /** 单次分词的最大字符数；超长输入只取前一段，避免生成海量中间字符串。 */
+    private const val MAX_TOKENIZE_CHARS = 4_000
 
     private val STOP_WORDS = setOf(
         "我们", "你们", "他们", "这个", "那个", "一个", "什么", "怎么", "为什么", "可以",

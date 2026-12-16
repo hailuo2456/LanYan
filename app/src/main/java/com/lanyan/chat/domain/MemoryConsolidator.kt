@@ -51,7 +51,11 @@ class MemoryConsolidator(
         return changes
     }
 
-    suspend fun summarizeIfNeeded(conversationId: String, settings: ApiSettings): Boolean {
+    suspend fun summarizeIfNeeded(
+        conversationId: String,
+        settings: ApiSettings,
+        force: Boolean = false,
+    ): Boolean {
         val conversation = chatRepository.getConversation(conversationId)
         // 只统计能进入上下文的消息（与 MemoryEngine 保持同一口径）：
         // 失败的消息虽然保留了半截内容，但不会发给模型，若把它们计入摘要条数，
@@ -62,7 +66,8 @@ class MemoryConsolidator(
         val existing = messages
             .take(conversation?.summarizedMessageCount ?: 0)
             .count { it.content.isNotBlank() || it.imagePaths.isNotBlank() }
-        if (messages.size - existing < SUMMARY_INTERVAL || messages.size <= KEEP_RECENT) return false
+        if (!force && (messages.size - existing < SUMMARY_INTERVAL || messages.size <= KEEP_RECENT)) return false
+        if (messages.size <= KEEP_RECENT) return false
 
         // 带附件/图片的消息不能进摘要：它们的价值在完整正文，压成 350 字摘要等于丢弃，
         // 而摘要完成后这些消息会从上下文消失，模型就再也读不到文件内容。

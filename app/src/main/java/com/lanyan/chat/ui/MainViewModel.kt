@@ -206,11 +206,14 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 val effectiveSettings = settings.withProfile(
                     settings.resolveProfile(refreshedConversation.modelProfileId),
                 ).copy(memoryEnabled = _uiState.value.memoryOverride ?: settings.memoryEnabled)
-                val prompt = container.memoryEngine.prepare(
-                    conversation = refreshedConversation,
-                    messages = container.chatRepository.currentMessages(conversation.id),
-                    settings = effectiveSettings,
-                )
+                // 记忆检索与附件读取是 CPU / IO 工作，不要占用主线程
+                val prompt = withContext(Dispatchers.IO) {
+                    container.memoryEngine.prepare(
+                        conversation = refreshedConversation,
+                        messages = container.chatRepository.currentMessages(conversation.id),
+                        settings = effectiveSettings,
+                    )
+                }
                 val assistant = ChatRepository.pendingAssistant(conversation.id).copy(
                     usedMemoryIds = prompt.memoryIds.joinToString(","),
                     usedSummary = prompt.usedSummary,
@@ -269,24 +272,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 )
                 if (truncationWarning != null) showNotice(truncationWarning!!)
                 container.chatRepository.touchConversation(conversation.id)
-                maintenanceJob = viewModelScope.launch(Dispatchers.IO) {
-                    runCatching { generateTitleIfNeeded(conversation.id, effectiveSettings) }
-                    // 对话轮数超过 30 轮时自动生成大纲、原文转录与系统提示词
-                    if (settings.autoOrganizeMemory) {
-                        runCatching {
-                            container.memoryConsolidator.generateOutlineIfNeeded(
-                                conversation.id,
-                                effectiveSettings,
-                            )
-                        }
-                    }
-                    if (effectiveSettings.memoryEnabled && settings.autoOrganizeMemory) {
-                        runCatching { container.memoryConsolidator.learnFromTurn(text, conversation.id) }
-                        runCatching {
-                            container.memoryConsolidator.summarizeIfNeeded(conversation.id, effectiveSettings)
-                        }
-                    }
-                }
+                scheduleMaintenance(conversation.id, text, effectiveSettings)
             } catch (cancelled: CancellationException) {
                 withContext(NonCancellable) {
                     pending?.let { message ->
@@ -339,6 +325,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         if (text.isBlank() || _uiState.value.sending) return
         val conversationId = currentConversationId.value ?: return
         val baseSettings = _uiState.value.settings
+        maintenanceJob?.cancel()
         _uiState.update { it.copy(sending = true, notice = null) }
         generationJob = viewModelScope.launch {
             var pending: MessageEntity? = null
@@ -355,16 +342,28 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 container.chatRepository.updateMessage(all[index].copy(content = text, errorText = null))
                 all.drop(index + 1).forEach { container.chatRepository.deleteMessage(it) }
                 container.chatRepository.clearSummary(conversationId)
+                // 旧大纲对应的转录文件也失效了，避免编辑后还读到包含已删除消息的旧转录
+                container.outlineTranscriptStore.delete(conversationId)
 
                 val memoryEnabled = _uiState.value.memoryOverride ?: baseSettings.memoryEnabled
                 val effective = baseSettings.withProfile(
                     baseSettings.resolveProfile(conversation.modelProfileId),
                 ).copy(memoryEnabled = memoryEnabled)
-                val prompt = container.memoryEngine.prepare(
-                    conversation = conversation.copy(summary = "", summarizedMessageCount = 0),
-                    messages = container.chatRepository.currentMessages(conversationId),
-                    settings = effective,
-                )
+                // 记忆检索与附件读取是 CPU / IO 工作，不要占用主线程
+                val prompt = withContext(Dispatchers.IO) {
+                    container.memoryEngine.prepare(
+                        // 本地 conversation 是 clearSummary 之前取的，需把所有摘要字段都清掉，
+                        // 否则旧 outlinePrompt 还会被注入系统提示词
+                        conversation = conversation.copy(
+                            summary = "",
+                            summarizedMessageCount = 0,
+                            transcript = "",
+                            outlinePrompt = "",
+                        ),
+                        messages = container.chatRepository.currentMessages(conversationId),
+                        settings = effective,
+                    )
+                }
                 val assistant = ChatRepository.pendingAssistant(conversationId).copy(
                     usedMemoryIds = prompt.memoryIds.joinToString(","),
                     usedSummary = prompt.usedSummary,
@@ -423,6 +422,13 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 )
                 if (truncationWarning != null) showNotice(truncationWarning!!)
                 container.chatRepository.touchConversation(conversationId)
+                // 编辑后摘要已被清空，强制重建一次（长会话走大纲，短会话走普通摘要）
+                scheduleMaintenance(
+                    conversationId = conversationId,
+                    userText = text,
+                    settings = effective,
+                    forceSummary = true,
+                )
             } catch (cancelled: CancellationException) {
                 withContext(NonCancellable) {
                     pending?.let { message ->
@@ -529,6 +535,40 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 if (notifyOnFailure) showNotice(error.message ?: "开场问题生成失败")
             } finally {
                 _uiState.update { it.copy(suggestionsLoading = false) }
+            }
+        }
+    }
+
+    /**
+     * 一次回复结束后运行的后台维护：自动标题、长会话大纲、摘要与长期记忆提取。
+     *
+     * 修改消息后也走这里；[forceSummary] 为 true 时即使没到间隔也会重建摘要，
+     * 避免编辑后摘要被清空却不再生成。
+     */
+    private fun scheduleMaintenance(
+        conversationId: String,
+        userText: String,
+        settings: ApiSettings,
+        forceSummary: Boolean = false,
+    ) {
+        maintenanceJob?.cancel()
+        maintenanceJob = viewModelScope.launch(Dispatchers.IO) {
+            runCatching { generateTitleIfNeeded(conversationId, settings) }
+            // 对话轮数超过 30 轮时自动生成大纲、原文转录与系统提示词
+            if (settings.autoOrganizeMemory) {
+                runCatching {
+                    container.memoryConsolidator.generateOutlineIfNeeded(conversationId, settings)
+                }
+            }
+            if (settings.memoryEnabled && settings.autoOrganizeMemory) {
+                runCatching { container.memoryConsolidator.learnFromTurn(userText, conversationId) }
+                runCatching {
+                    container.memoryConsolidator.summarizeIfNeeded(
+                        conversationId = conversationId,
+                        settings = settings,
+                        force = forceSummary,
+                    )
+                }
             }
         }
     }

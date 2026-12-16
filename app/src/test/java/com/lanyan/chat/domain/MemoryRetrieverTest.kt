@@ -39,6 +39,14 @@ class MemoryRetrieverTest {
         assertEquals(5, MemoryRetriever.retrieve("设计", memories).size)
     }
 
+    @Test
+    fun `tokenization is capped for huge queries`() {
+        // 20,000 个唯一词；如果不设上限，分词会创建海量中间字符串
+        val huge = (0 until 20_000).joinToString(" ") { "word$it" }
+        val tokens = MemoryRetriever.tokens(huge)
+        assertTrue("分词数量应受限，实际 ${tokens.size}", tokens.size < 2_000)
+    }
+
     private fun memory(
         id: String,
         content: String,
