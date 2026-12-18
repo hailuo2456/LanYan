@@ -23,6 +23,7 @@ import com.lanyan.chat.data.remote.completeResilient
 import com.lanyan.chat.data.repository.ChatRepository
 import com.lanyan.chat.data.update.UpdateChecker
 import com.lanyan.chat.domain.SuggestionEngine
+import com.lanyan.chat.domain.SummaryGenerationProgress
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -64,6 +65,19 @@ data class MainUiState(
     val downloadProgress: Float? = null,
     /** 下载完成、等待用户点击安装的本地路径。 */
     val downloadedApkPath: String? = null,
+    /** 手动重新生成摘要/大纲时的全屏进度界面；null 表示不显示。 */
+    val summaryGeneration: SummaryGenerationUiState? = null,
+)
+
+/** 手动重新生成摘要/大纲时显示在进度界面上的状态。 */
+data class SummaryGenerationUiState(
+    val title: String,
+    val stage: String,
+    val completed: Int = 0,
+    val total: Int = 0,
+    val running: Boolean = true,
+    val error: String? = null,
+    val warning: String? = null,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -73,6 +87,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     private val currentConversationId = MutableStateFlow<String?>(null)
     private var generationJob: Job? = null
     private var maintenanceJob: Job? = null
+    private var summaryGenerationJob: Job? = null
     private var suggestionsJob: Job? = null
     private var launchSuggestionRefreshDone = false
 
@@ -1135,38 +1150,99 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
 
     /** 手动重新生成会话大纲（忽略轮数阈值）。 */
     fun regenerateOutline(conversationId: String) {
-        showNotice("正在生成大纲…")
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val settings = _uiState.value.settings
-                val conversation = container.chatRepository.getConversation(conversationId) ?: return@launch
-                val effective = settings.withProfile(settings.resolveProfile(conversation.modelProfileId))
-                container.memoryConsolidator.generateOutlineIfNeeded(
-                    conversationId = conversationId,
-                    settings = effective,
-                    force = true,
-                )
-                showNotice("大纲已重新生成")
-            } catch (error: Exception) {
-                showNotice(describeGenerationError(error, "生成大纲失败"))
-            }
+        startSummaryGeneration("重新生成大纲", conversationId) { settings, onProgress ->
+            container.memoryConsolidator.generateOutlineIfNeeded(
+                conversationId = conversationId,
+                settings = settings,
+                force = true,
+                onProgress = onProgress,
+            )
         }
     }
 
     /** 手动重新生成会话摘要（长会话重建大纲，短会话从头重写摘要）。 */
     fun regenerateSummary(conversationId: String) {
-        showNotice("正在重新生成摘要…")
-        viewModelScope.launch(Dispatchers.IO) {
+        startSummaryGeneration("重新生成摘要", conversationId) { settings, onProgress ->
+            container.memoryConsolidator.regenerateSummary(conversationId, settings, onProgress)
+        }
+    }
+
+    /** 启动一次手动重新生成，并把进度写进全屏进度界面。 */
+    private fun startSummaryGeneration(
+        title: String,
+        conversationId: String,
+        generate: suspend (ApiSettings, (SummaryGenerationProgress) -> Unit) -> Boolean,
+    ) {
+        if (_uiState.value.summaryGeneration?.running == true) return
+        _uiState.update {
+            it.copy(summaryGeneration = SummaryGenerationUiState(title = title, stage = "正在准备…"))
+        }
+        summaryGenerationJob = viewModelScope.launch(Dispatchers.IO) {
             try {
                 val settings = _uiState.value.settings
-                val conversation = container.chatRepository.getConversation(conversationId) ?: return@launch
+                val conversation = container.chatRepository.getConversation(conversationId)
+                if (conversation == null) {
+                    finishSummaryGeneration(stage = "对话不存在或已被删除", error = "对话不存在或已被删除")
+                    return@launch
+                }
                 val effective = settings.withProfile(settings.resolveProfile(conversation.modelProfileId))
-                val generated = container.memoryConsolidator.regenerateSummary(conversationId, effective)
-                showNotice(if (generated) "摘要已重新生成" else "消息太少，暂时无法生成摘要")
+                val generated = generate(effective) { progress ->
+                    _uiState.update { state ->
+                        val current = state.summaryGeneration ?: return@update state
+                        state.copy(
+                            summaryGeneration = current.copy(
+                                stage = progress.stage,
+                                completed = progress.completed,
+                                total = progress.total,
+                                warning = progress.warning ?: current.warning,
+                            ),
+                        )
+                    }
+                }
+                if (generated) {
+                    finishSummaryGeneration(stage = "已完成")
+                } else {
+                    finishSummaryGeneration(stage = "消息太少，暂时无法生成摘要")
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
-                showNotice(describeGenerationError(error, "生成摘要失败"))
+                val fallback = if (title.contains("大纲")) "生成大纲失败" else "生成摘要失败"
+                val message = describeGenerationError(error, fallback)
+                finishSummaryGeneration(stage = message, error = message)
+            } finally {
+                summaryGenerationJob = null
             }
         }
+    }
+
+    /** 结束进度界面：把 running 置为 false，保留结果供用户查看后关闭。 */
+    private fun finishSummaryGeneration(stage: String, error: String? = null) {
+        _uiState.update { state ->
+            val current = state.summaryGeneration ?: return@update state
+            state.copy(
+                summaryGeneration = current.copy(
+                    stage = stage,
+                    running = false,
+                    error = error,
+                    completed = if (current.total > 0) current.total else current.completed,
+                ),
+            )
+        }
+    }
+
+    /** 进度界面上的「取消」：中断当前模型请求并关闭界面。 */
+    fun cancelSummaryGeneration() {
+        summaryGenerationJob?.cancel()
+        summaryGenerationJob = null
+        _uiState.update { it.copy(summaryGeneration = null) }
+        showNotice("已取消重新生成")
+    }
+
+    /** 进度界面完成/失败后的「关闭」。 */
+    fun dismissSummaryGeneration() {
+        if (_uiState.value.summaryGeneration?.running == true) return
+        _uiState.update { it.copy(summaryGeneration = null) }
     }
 
     /** 把网络层的英文异常翻译成用户能看懂的提示。 */

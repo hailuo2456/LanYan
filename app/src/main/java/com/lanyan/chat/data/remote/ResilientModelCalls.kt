@@ -19,7 +19,7 @@ suspend fun ModelGateway.completeResilient(
     settings: ApiSettings,
     messages: List<PromptMessage>,
     maxTokens: Int,
-    attempts: Int = 3,
+    attempts: Int = 4,
 ): String {
     val requestSettings = settings.copy(maxTokens = maxTokens, temperature = 0.2)
     var lastError: Exception? = null

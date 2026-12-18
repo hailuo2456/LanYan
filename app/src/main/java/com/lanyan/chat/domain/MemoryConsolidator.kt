@@ -12,6 +12,17 @@ import com.lanyan.chat.data.remote.ModelGateway
 import com.lanyan.chat.data.remote.completeResilient
 import com.lanyan.chat.data.repository.ChatRepository
 import com.lanyan.chat.data.repository.MemoryRepository
+import kotlinx.coroutines.CancellationException
+import java.io.IOException
+
+/** 手动重新生成时上报给界面的进度。 */
+data class SummaryGenerationProgress(
+    val stage: String,
+    val completed: Int = 0,
+    val total: Int = 0,
+    /** 有分块失败但仍在继续时的提示。 */
+    val warning: String? = null,
+)
 
 class MemoryConsolidator(
     private val memoryRepository: MemoryRepository,
@@ -57,6 +68,7 @@ class MemoryConsolidator(
         settings: ApiSettings,
         force: Boolean = false,
         fromScratch: Boolean = false,
+        onProgress: ((SummaryGenerationProgress) -> Unit)? = null,
     ): Boolean {
         val conversation = chatRepository.getConversation(conversationId)
         // 只统计能进入上下文的消息（与 MemoryEngine 保持同一口径）：
@@ -94,6 +106,7 @@ class MemoryConsolidator(
             val text = message.content.ifBlank { "（图片）" }
             "$speaker：$text"
         }.take(MAX_TRANSCRIPT_CHARS)
+        onProgress?.invoke(SummaryGenerationProgress("正在生成摘要…"))
         val summary = modelGateway.completeResilient(
             settings = settings,
             messages = listOf(
@@ -108,6 +121,7 @@ class MemoryConsolidator(
             ),
             maxTokens = 500,
         )
+        onProgress?.invoke(SummaryGenerationProgress("正在保存摘要…"))
         chatRepository.updateSummary(conversationId, summary, end)
         return true
     }
@@ -117,13 +131,23 @@ class MemoryConsolidator(
      *
      * 长会话（>30 轮）重建大纲；短会话从全部消息重写普通摘要，忽略已经折叠的条数。
      */
-    suspend fun regenerateSummary(conversationId: String, settings: ApiSettings): Boolean {
+    suspend fun regenerateSummary(
+        conversationId: String,
+        settings: ApiSettings,
+        onProgress: ((SummaryGenerationProgress) -> Unit)? = null,
+    ): Boolean {
         val messages = chatRepository.currentMessages(conversationId).countableForContext()
         val rounds = messages.count { it.role == MessageRole.USER }
         return if (rounds > OUTLINE_ROUND_THRESHOLD) {
-            generateOutlineIfNeeded(conversationId, settings, force = true)
+            generateOutlineIfNeeded(conversationId, settings, force = true, onProgress = onProgress)
         } else {
-            summarizeIfNeeded(conversationId, settings, force = true, fromScratch = true)
+            summarizeIfNeeded(
+                conversationId,
+                settings,
+                force = true,
+                fromScratch = true,
+                onProgress = onProgress,
+            )
         }
     }
 
@@ -144,6 +168,7 @@ class MemoryConsolidator(
         conversationId: String,
         settings: ApiSettings,
         force: Boolean = false,
+        onProgress: ((SummaryGenerationProgress) -> Unit)? = null,
     ): Boolean {
         val conversation = chatRepository.getConversation(conversationId) ?: return false
         val messages = chatRepository.currentMessages(conversationId).countableForContext()
@@ -155,8 +180,9 @@ class MemoryConsolidator(
             return false
         }
 
+        onProgress?.invoke(SummaryGenerationProgress("正在读取对话…"))
         val transcript = buildTranscript(messages)
-        val outline = generateOutline(settings, transcript)
+        val outline = generateOutline(settings, transcript, onProgress)
         val outlinePrompt = buildOutlinePrompt(outline, transcript)
         // 完整转录写入应用私有文件；数据库只存注入系统提示词的节选。
         // 文件写失败时才退回数据库（并截断到安全长度），避免再撑爆 CursorWindow。
@@ -196,10 +222,18 @@ class MemoryConsolidator(
      *
      * 对话很长时按 [MAX_MODEL_TRANSCRIPT_CHARS] 分块，先给每块生成要点再合并，
      * 保证大纲覆盖全部上下文；短对话只调用一次模型。
+     *
+     * 某个分块重试后仍然失败时不再让整份大纲失败：跳过它，用成功的分块继续合并，
+     * 并在大纲末尾标注失败的段号。
      */
-    private suspend fun generateOutline(settings: ApiSettings, transcript: String): String {
+    private suspend fun generateOutline(
+        settings: ApiSettings,
+        transcript: String,
+        onProgress: ((SummaryGenerationProgress) -> Unit)? = null,
+    ): String {
         val chunks = chunkTranscript(transcript, MAX_MODEL_TRANSCRIPT_CHARS)
         if (chunks.size <= 1) {
+            onProgress?.invoke(SummaryGenerationProgress("正在整理对话…", total = 1))
             return modelGateway.completeResilient(
                 settings = settings,
                 messages = listOf(
@@ -212,27 +246,128 @@ class MemoryConsolidator(
                 maxTokens = 1200,
             )
         }
-        val partials = chunks.mapIndexed { index, chunk ->
-            modelGateway.completeResilient(
-                settings = settings,
-                messages = listOf(
-                    PromptMessage(MessageRole.SYSTEM, OUTLINE_CHUNK_SYSTEM_PROMPT),
-                    PromptMessage(
-                        MessageRole.USER,
-                        "第 ${index + 1}/${chunks.size} 段对话：\n\n$chunk",
-                    ),
+
+        val partials = mutableListOf<String>()
+        val failedChunks = mutableListOf<Int>()
+        var warning: String? = null
+        var lastError: Exception? = null
+        var consecutiveFailures = 0
+
+        for ((index, chunk) in chunks.withIndex()) {
+            onProgress?.invoke(
+                SummaryGenerationProgress(
+                    stage = "正在整理第 ${index + 1}/${chunks.size} 段对话…",
+                    completed = index,
+                    total = chunks.size,
+                    warning = warning,
                 ),
-                maxTokens = 700,
             )
+            try {
+                val partial = modelGateway.completeResilient(
+                    settings = settings,
+                    messages = listOf(
+                        PromptMessage(MessageRole.SYSTEM, OUTLINE_CHUNK_SYSTEM_PROMPT),
+                        PromptMessage(
+                            MessageRole.USER,
+                            "第 ${index + 1}/${chunks.size} 段对话：\n\n$chunk",
+                        ),
+                    ),
+                    maxTokens = 700,
+                )
+                partials += partial
+                consecutiveFailures = 0
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                lastError = error
+                failedChunks += index + 1
+                warning = "第 ${failedChunks.joinToString("、")} 段生成失败，大纲可能不完整"
+                consecutiveFailures++
+                onProgress?.invoke(
+                    SummaryGenerationProgress(
+                        stage = "第 ${index + 1}/${chunks.size} 段生成失败，继续下一段…",
+                        completed = index + 1,
+                        total = chunks.size,
+                        warning = warning,
+                    ),
+                )
+                if (consecutiveFailures >= MAX_CONSECUTIVE_CHUNK_FAILURES) {
+                    if (partials.isEmpty()) throw error
+                    // 连续失败：跳过剩余分块，用已经成功的部分继续合并
+                    for (remaining in (index + 2)..chunks.size) failedChunks += remaining
+                    warning = "第 ${failedChunks.joinToString("、")} 段生成失败，大纲可能不完整"
+                    onProgress?.invoke(
+                        SummaryGenerationProgress(
+                            stage = "连续失败，使用已完成的 ${partials.size} 段继续合并…",
+                            completed = chunks.size,
+                            total = chunks.size,
+                            warning = warning,
+                        ),
+                    )
+                    break
+                }
+            }
         }
-        return modelGateway.completeResilient(
-            settings = settings,
-            messages = listOf(
-                PromptMessage(MessageRole.SYSTEM, OUTLINE_MERGE_SYSTEM_PROMPT),
-                PromptMessage(MessageRole.USER, partials.joinToString("\n\n").take(MAX_MERGE_CHARS)),
+        if (partials.isEmpty()) throw lastError ?: IOException("模型没有返回文本内容")
+        onProgress?.invoke(
+            SummaryGenerationProgress(
+                stage = if (partials.size > 1) "正在合并大纲…" else "正在整理大纲…",
+                completed = chunks.size,
+                total = chunks.size,
+                warning = warning,
             ),
-            maxTokens = 1200,
         )
+        val merged = mergeOutlines(settings, partials)
+        return if (warning != null) "$merged\n\n> 注：$warning。" else merged
+    }
+
+    /**
+     * 合并各分块要点。每次请求只带 [MAX_MERGE_CHARS] 以内的内容，
+     * 多轮合并直到只剩一份；某批合并失败时保留该批原文，继续处理其他批。
+     */
+    private suspend fun mergeOutlines(settings: ApiSettings, partials: List<String>): String {
+        var current = partials.map { it.trim() }.filter { it.isNotBlank() }
+        if (current.isEmpty()) return ""
+        if (current.size == 1) return current.first()
+        while (current.size > 1) {
+            val batches = mutableListOf<String>()
+            val builder = StringBuilder()
+            for (part in current) {
+                if (builder.isNotEmpty() && builder.length + part.length + 2 > MAX_MERGE_CHARS) {
+                    batches += builder.toString()
+                    builder.clear()
+                }
+                if (builder.isNotEmpty()) builder.append("\n\n")
+                builder.append(part)
+            }
+            if (builder.isNotEmpty()) batches += builder.toString()
+            if (batches.size >= current.size) {
+                // 单个片段就超过上限，无法再合并，直接拼接；限制长度，避免把超大文本写进会话摘要
+                val joined = current.joinToString("\n\n")
+                return if (joined.length > MAX_OUTLINE_FALLBACK_CHARS) {
+                    joined.take(MAX_OUTLINE_FALLBACK_CHARS) + "\n\n> 注：大纲过长，已截断。"
+                } else {
+                    joined
+                }
+            }
+            current = batches.map { batch ->
+                try {
+                    modelGateway.completeResilient(
+                        settings = settings,
+                        messages = listOf(
+                            PromptMessage(MessageRole.SYSTEM, OUTLINE_MERGE_SYSTEM_PROMPT),
+                            PromptMessage(MessageRole.USER, batch),
+                        ),
+                        maxTokens = 1200,
+                    )
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    batch
+                }
+            }
+        }
+        return current.first()
     }
 
     /**
@@ -343,8 +478,8 @@ class MemoryConsolidator(
         const val OUTLINE_ROUND_THRESHOLD = 30
         /** 大纲生成后，每新增这么多条消息刷新一次。 */
         const val OUTLINE_REFRESH_INTERVAL = 10
-        /** 传给模型做大纲的原文长度上限。 */
-        const val MAX_MODEL_TRANSCRIPT_CHARS = 16_000
+        /** 传给模型做大纲的原文长度上限。值越小单次请求越轻、越不容易被网络掐断。 */
+        const val MAX_MODEL_TRANSCRIPT_CHARS = 6_000
         /** 注入系统提示词的原文转录长度上限。 */
         const val MAX_PROMPT_TRANSCRIPT_CHARS = 20_000
         /**
@@ -352,8 +487,12 @@ class MemoryConsolidator(
          * 此时截断到这个长度以避免撑爆 CursorWindow（详见 buildTranscript 注释）。
          */
         const val MAX_FALLBACK_DB_TRANSCRIPT_CHARS = 60_000
-        /** 合并多段要点时给模型的总长度上限。 */
-        const val MAX_MERGE_CHARS = 12_000
+        /** 合并多段要点时单次请求的长度上限。 */
+        const val MAX_MERGE_CHARS = 6_000
+        /** 合并失败时直接拼接分块要点的最大长度，避免会话摘要过大。 */
+        const val MAX_OUTLINE_FALLBACK_CHARS = 30_000
+        /** 连续多少个分块失败后跳过剩余分块（已成功的部分仍会合并）。 */
+        const val MAX_CONSECUTIVE_CHUNK_FAILURES = 3
 
         const val OUTLINE_SYSTEM_PROMPT =
             "你负责把一段很长的对话整理成结构化大纲。要求：\n" +

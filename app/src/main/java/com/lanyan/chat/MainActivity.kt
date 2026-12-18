@@ -27,6 +27,7 @@ import com.lanyan.chat.ui.screens.ChatScreen
 import com.lanyan.chat.ui.screens.MemoryScreen
 import com.lanyan.chat.ui.screens.SettingsScreen
 import com.lanyan.chat.ui.components.SplashOverlay
+import com.lanyan.chat.ui.components.SummaryGenerationOverlay
 import com.lanyan.chat.ui.theme.LanYanTheme
 
 class MainActivity : ComponentActivity() {
@@ -132,6 +133,13 @@ class MainActivity : ComponentActivity() {
                     }
                     if (state.showIntro) {
                         SplashOverlay(onFinished = mainViewModel::onIntroFinished)
+                    }
+                    state.summaryGeneration?.let { progress ->
+                        SummaryGenerationOverlay(
+                            state = progress,
+                            onCancel = mainViewModel::cancelSummaryGeneration,
+                            onDismiss = mainViewModel::dismissSummaryGeneration,
+                        )
                     }
                 }
             }

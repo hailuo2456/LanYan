@@ -51,6 +51,26 @@ class OutlineGenerationTest {
         }
     }
 
+    /** 每条约 1500 字符，用于需要切成多个 6000 字分块的测试。 */
+    private fun addLongRounds(rounds: Int) {
+        repeat(rounds) { index ->
+            messageDao.rows += MessageEntity(
+                id = "u$index",
+                conversationId = "c1",
+                role = MessageRole.USER,
+                content = "问".repeat(1500),
+                createdAt = index * 2L,
+            )
+            messageDao.rows += MessageEntity(
+                id = "a$index",
+                conversationId = "c1",
+                role = MessageRole.ASSISTANT,
+                content = "答".repeat(1500),
+                createdAt = index * 2L + 1,
+            )
+        }
+    }
+
     private suspend fun prepareConversation() {
         conversationDao.upsert(
             com.lanyan.chat.data.local.ConversationEntity(id = "c1", title = "长对话"),
@@ -204,7 +224,7 @@ class OutlineGenerationTest {
     @Test
     fun `long conversation is outlined in chunks`() = runTest {
         prepareConversation()
-        // 31 轮，每条约 1500 字符 → 转录远超 16k，需要分块
+        // 31 轮，每条约 1500 字符 → 转录远超 6000 字分块上限，需要多次分块
         repeat(31) { index ->
             messageDao.rows += MessageEntity(
                 id = "u$index",
@@ -243,5 +263,44 @@ class OutlineGenerationTest {
         assertTrue("重试后应成功生成大纲", generated)
         assertEquals("两次失败 + 一次成功", 3, gateway.calls.size)
         assertTrue(conversationDao.get("c1")!!.summary.isNotBlank())
+    }
+
+    @Test
+    fun `failed chunk is skipped but outline and progress are still produced`() = runTest {
+        prepareConversation()
+        addLongRounds(31)
+        // 第一段重试 4 次全部失败，之后的分块恢复
+        gateway.streamFailuresRemaining = 4
+        val events = mutableListOf<SummaryGenerationProgress>()
+
+        val generated = consolidator.generateOutlineIfNeeded(
+            "c1",
+            ApiSettings(),
+            force = true,
+            onProgress = { events += it },
+        )
+
+        assertTrue(generated)
+        val conversation = conversationDao.get("c1")!!
+        assertTrue("应保留失败段提示", conversation.summary.contains("第 1 段生成失败"))
+        assertTrue("失败后应继续处理后续分块", gateway.calls.size > 4)
+        assertTrue("应上报分块总数", events.any { it.total > 1 })
+        assertTrue("应上报分块进度", events.any { it.stage.startsWith("正在整理第 1/") })
+        assertTrue("应上报失败警告", events.any { it.warning?.contains("第 1 段") == true })
+        assertTrue("合并阶段应到 100%", events.any { it.total > 1 && it.completed == it.total })
+    }
+
+    @Test
+    fun `all chunks failing still throws instead of saving an empty outline`() = runTest {
+        prepareConversation()
+        addLongRounds(31)
+        gateway.streamFailuresRemaining = 1000
+
+        val failed = runCatching {
+            consolidator.generateOutlineIfNeeded("c1", ApiSettings(), force = true)
+        }.isFailure
+
+        assertTrue(failed)
+        assertEquals("全部失败时不应覆盖旧大纲", "", conversationDao.get("c1")!!.summary)
     }
 }
