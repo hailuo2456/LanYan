@@ -9,6 +9,7 @@ import com.lanyan.chat.data.model.MemoryCategory
 import com.lanyan.chat.data.model.MessageRole
 import com.lanyan.chat.data.model.PromptMessage
 import com.lanyan.chat.data.remote.ModelGateway
+import com.lanyan.chat.data.remote.completeResilient
 import com.lanyan.chat.data.repository.ChatRepository
 import com.lanyan.chat.data.repository.MemoryRepository
 
@@ -93,7 +94,7 @@ class MemoryConsolidator(
             val text = message.content.ifBlank { "（图片）" }
             "$speaker：$text"
         }.take(MAX_TRANSCRIPT_CHARS)
-        val summary = modelGateway.complete(
+        val summary = modelGateway.completeResilient(
             settings = settings,
             messages = listOf(
                 PromptMessage(
@@ -199,7 +200,7 @@ class MemoryConsolidator(
     private suspend fun generateOutline(settings: ApiSettings, transcript: String): String {
         val chunks = chunkTranscript(transcript, MAX_MODEL_TRANSCRIPT_CHARS)
         if (chunks.size <= 1) {
-            return modelGateway.complete(
+            return modelGateway.completeResilient(
                 settings = settings,
                 messages = listOf(
                     PromptMessage(MessageRole.SYSTEM, OUTLINE_SYSTEM_PROMPT),
@@ -212,7 +213,7 @@ class MemoryConsolidator(
             )
         }
         val partials = chunks.mapIndexed { index, chunk ->
-            modelGateway.complete(
+            modelGateway.completeResilient(
                 settings = settings,
                 messages = listOf(
                     PromptMessage(MessageRole.SYSTEM, OUTLINE_CHUNK_SYSTEM_PROMPT),
@@ -224,7 +225,7 @@ class MemoryConsolidator(
                 maxTokens = 700,
             )
         }
-        return modelGateway.complete(
+        return modelGateway.completeResilient(
             settings = settings,
             messages = listOf(
                 PromptMessage(MessageRole.SYSTEM, OUTLINE_MERGE_SYSTEM_PROMPT),

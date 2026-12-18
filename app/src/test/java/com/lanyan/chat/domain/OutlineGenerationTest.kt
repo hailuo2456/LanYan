@@ -231,4 +231,17 @@ class OutlineGenerationTest {
         assertTrue("完整转录应超过 60k，不能再被截断", transcript!!.length > 60_000)
         assertEquals("", conversationDao.get("c1")!!.transcript)
     }
+
+    @Test
+    fun `network abort during outline generation is retried`() = runTest {
+        prepareConversation()
+        addRounds(31)
+        gateway.streamFailuresRemaining = 2
+
+        val generated = consolidator.generateOutlineIfNeeded("c1", ApiSettings())
+
+        assertTrue("重试后应成功生成大纲", generated)
+        assertEquals("两次失败 + 一次成功", 3, gateway.calls.size)
+        assertTrue(conversationDao.get("c1")!!.summary.isNotBlank())
+    }
 }

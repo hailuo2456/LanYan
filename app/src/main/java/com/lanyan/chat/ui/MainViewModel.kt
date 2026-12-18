@@ -19,6 +19,7 @@ import com.lanyan.chat.data.model.MessageRole
 import com.lanyan.chat.data.model.PromptMessage
 import com.lanyan.chat.data.model.ThemeMode
 import com.lanyan.chat.data.model.ThemeStyle
+import com.lanyan.chat.data.remote.completeResilient
 import com.lanyan.chat.data.repository.ChatRepository
 import com.lanyan.chat.data.update.UpdateChecker
 import com.lanyan.chat.domain.SuggestionEngine
@@ -631,7 +632,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         val firstAssistant = early
             .firstOrNull { it.role == MessageRole.ASSISTANT && it.createdAt >= firstUser.createdAt }
             ?: return
-        val raw = container.modelGateway.complete(
+        val raw = container.modelGateway.completeResilient(
             settings = settings,
             messages = listOf(
                 PromptMessage(
@@ -1147,7 +1148,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 )
                 showNotice("大纲已重新生成")
             } catch (error: Exception) {
-                showNotice(error.message ?: "生成大纲失败")
+                showNotice(describeGenerationError(error, "生成大纲失败"))
             }
         }
     }
@@ -1163,9 +1164,28 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 val generated = container.memoryConsolidator.regenerateSummary(conversationId, effective)
                 showNotice(if (generated) "摘要已重新生成" else "消息太少，暂时无法生成摘要")
             } catch (error: Exception) {
-                showNotice(error.message ?: "生成摘要失败")
+                showNotice(describeGenerationError(error, "生成摘要失败"))
             }
         }
+    }
+
+    /** 把网络层的英文异常翻译成用户能看懂的提示。 */
+    private fun describeGenerationError(error: Exception, fallback: String): String {
+        val message = error.message.orEmpty()
+        val networkError = listOf(
+            "Software caused connection abort",
+            "Connection reset",
+            "Failed to connect",
+            "Unable to resolve host",
+            "timed out",
+            "timeout",
+            "Broken pipe",
+            "Network is unreachable",
+        ).any { message.contains(it, ignoreCase = true) }
+        if (networkError) {
+            return "网络连接中断，已自动重试仍失败，请检查网络或代理后再试"
+        }
+        return message.ifBlank { fallback }
     }
 
     fun dismissNotice() = _uiState.update { it.copy(notice = null) }

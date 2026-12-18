@@ -204,6 +204,9 @@ class FakeModelGateway(private var reply: String = "模拟摘要") : ModelGatewa
     /** 设置后 streamChat 会回调「被截断」通知。 */
     var truncated: Boolean = false
 
+    /** 前 N 次 streamChat 抛出连接中断，用于测试后台任务的自动重试。 */
+    var streamFailuresRemaining: Int = 0
+
     var nextReply: String
         get() = reply
         set(value) {
@@ -218,6 +221,10 @@ class FakeModelGateway(private var reply: String = "模拟摘要") : ModelGatewa
         onTruncatedNotice: () -> Unit,
     ): String {
         calls += messages
+        if (streamFailuresRemaining > 0) {
+            streamFailuresRemaining--
+            throw java.io.IOException("Software caused connection abort")
+        }
         reasoning?.let { onReasoning(it) }
         if (truncated) onTruncatedNotice()
         onDelta(reply)

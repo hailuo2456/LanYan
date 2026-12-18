@@ -4,12 +4,13 @@ import com.lanyan.chat.data.model.ApiSettings
 import com.lanyan.chat.data.model.MessageRole
 import com.lanyan.chat.data.model.PromptMessage
 import com.lanyan.chat.data.remote.ModelGateway
+import com.lanyan.chat.data.remote.completeResilient
 
 class SuggestionEngine(private val modelGateway: ModelGateway) {
 
     suspend fun generate(settings: ApiSettings, recentDigest: String): List<String> {
         val angle = ANGLES.random()
-        val answer = modelGateway.complete(
+        val answer = modelGateway.completeResilient(
             settings = settings,
             messages = listOf(
                 PromptMessage(MessageRole.SYSTEM, SYSTEM_PROMPT),
