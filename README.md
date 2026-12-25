@@ -9,7 +9,7 @@
 ![Platform](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.0.21-7F52FF?logo=kotlin&logoColor=white)
 ![Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white)
-![Version](https://img.shields.io/badge/version-1.12.0-blue)
+![Version](https://img.shields.io/badge/version-1.12.1-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
 ---
@@ -19,7 +19,7 @@
 - **流式对话**：OpenAI 兼容接口，支持 DeepSeek / OpenAI / 通义兼容 / 本地 Ollama，SSE 实时输出、随时停止
 - **多模型**：最多配置 4 个模型，新对话可切换；对话开始后模型锁定，避免上下文串味
 - **DeepSeek chat-demo 界面**：侧栏、顶栏、消息气泡与输入框按官方 chat-demo 重做；保留提示词、头像、大纲、长期记忆等全部入口与设置
-- **长会话大纲**：对话超过 30 轮自动生成；短于 12k 一次请求、长文 6k 分块 3 路并发生成，失败分块可跳过。系统提示词只注入精简大纲 + 按需参考规则，原文转录在页签里分页读取
+- **长会话大纲**：对话超过 30 轮自动生成；24k 分块 3 路并发生成，失败分块跳过但不提前熔断。系统提示词只注入精简大纲 + 按需参考规则，原文转录在页签里分页读取
 - **自动整理**：DeepSeek 分享导入、聊天归档导入后自动整理；修改消息时旧摘要/大纲保留到新内容生成成功
 - **主题风格**：内置澜言与 DeepSeek 风格，默认使用官方 demo 配色与布局；支持自定义配色、圆角、侧边栏与设置页风格（功能在所有主题下保持一致）
 - **思考强度**：可为支持推理的模型设置默认 / 低 / 中 / 高，自动适配各家不同的参数格式
@@ -47,9 +47,9 @@
 
 ## 🚀 下载与安装
 
-[![Download APK](https://img.shields.io/badge/下载-LanYan--1.12.0.apk-2ea44f?logo=android&logoColor=white)](https://github.com/hailuo2456/LanYan/releases/latest)
+[![Download APK](https://img.shields.io/badge/下载-LanYan--1.12.1.apk-2ea44f?logo=android&logoColor=white)](https://github.com/hailuo2456/LanYan/releases/latest)
 
-点击上方按钮前往 [Releases](https://github.com/hailuo2456/LanYan/releases) 下载最新的 `LanYan-1.12.0.apk`，源码压缩包也在同一页面提供。
+点击上方按钮前往 [Releases](https://github.com/hailuo2456/LanYan/releases) 下载最新的 `LanYan-1.12.1.apk`，源码压缩包也在同一页面提供。
 
 > 想体验旧版？见 [历史版本归档（1.0.0 – 1.4.0）](https://github.com/hailuo2456/LanYan/releases/tag/legacy-builds)（已废弃的液态玻璃 Beta 未收录）。
 
