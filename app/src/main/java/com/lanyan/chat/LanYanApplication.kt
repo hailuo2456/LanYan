@@ -71,10 +71,10 @@ class AppContainer(context: android.content.Context) {
     )
     val memoryConsolidator = MemoryConsolidator(memoryRepository, chatRepository, modelGateway, outlineTranscriptStore)
     val suggestionEngine = SuggestionEngine(modelGateway)
-    val chatExportService = ChatExportService(appContext, database, "1.13.2")
+    val chatExportService = ChatExportService(appContext, database, "1.13.3")
     val chatImportService = ChatImportService(appContext, database)
     val deepseekShareClient = DeepseekShareClient(appContext, database)
-    val updateChecker = UpdateChecker(currentVersionName = "1.13.2")
+    val updateChecker = UpdateChecker(currentVersionName = "1.13.3")
     val apkDownloader = com.lanyan.chat.data.update.ApkDownloader(appContext)
     val apkInstaller = com.lanyan.chat.data.update.ApkInstaller(appContext)
 }

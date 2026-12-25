@@ -727,7 +727,9 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         if (!settings.autoOrganizeMemory) return
         val conversation = _uiState.value.conversations.firstOrNull { it.id == conversationId } ?: return
         if (conversation.summary.isNotBlank() || conversation.outlinePrompt.isNotBlank()) return
-        scheduleOutlineJob(conversationId, settings, force = false)
+        // 大纲必须和这个会话自己的模型一致，不能沿用设置页里当前选中的模型。
+        val effective = settings.withProfile(settings.resolveProfile(conversation.modelProfileId))
+        scheduleOutlineJob(conversationId, effective, force = false)
     }
 
     fun renameConversation(id: String, title: String) {
@@ -1353,7 +1355,15 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 )
                 selectConversation(result.conversationId)
                 // 导入的会话不会经历「发消息后的维护」；这里主动走一次同样的后台整理。
-                scheduleMaintenance(result.conversationId, "", _uiState.value.settings, forceSummary = false)
+                // 用导入会话自己绑定的模型（归档里没有记录时才回退到当前活动模型）。
+                val currentSettings = _uiState.value.settings
+                val importedConversation = container.chatRepository.getConversation(result.conversationId)
+                scheduleMaintenance(
+                    result.conversationId,
+                    "",
+                    currentSettings.withProfile(currentSettings.resolveProfile(importedConversation?.modelProfileId)),
+                    forceSummary = false,
+                )
             } catch (error: Exception) {
                 showNotice(error.message ?: "导入失败")
             } finally {
@@ -1376,7 +1386,15 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 )
                 selectConversation(result.conversationId)
                 // 之前这里只导入消息，没有触发大纲维护；现在和普通对话一样自动整理。
-                scheduleMaintenance(result.conversationId, "", _uiState.value.settings, forceSummary = false)
+                // 后台整理跟着这个会话绑定的模型走，而不是设置页当前选中的模型。
+                val currentSettings = _uiState.value.settings
+                val importedConversation = container.chatRepository.getConversation(result.conversationId)
+                scheduleMaintenance(
+                    result.conversationId,
+                    "",
+                    currentSettings.withProfile(currentSettings.resolveProfile(importedConversation?.modelProfileId)),
+                    forceSummary = false,
+                )
             } catch (error: Exception) {
                 showNotice(error.message ?: "解析分享链接失败")
             } finally {
