@@ -51,7 +51,7 @@ class OutlineGenerationTest {
         }
     }
 
-    /** 每条约 1500 字符，用于需要切成多个 6000 字分块的测试。 */
+    /** 每条约 1500 字符、约 9.3 万字，用于切成多个 24000 字分块的测试。 */
     private fun addLongRounds(rounds: Int) {
         repeat(rounds) { index ->
             messageDao.rows += MessageEntity(
@@ -285,7 +285,7 @@ class OutlineGenerationTest {
     @Test
     fun `long conversation is outlined in chunks`() = runTest {
         prepareConversation()
-        // 31 轮，每条约 1500 字符 → 转录远超 6000 字分块上限，需要多次分块
+        // 31 轮，每条约 1500 字符 → 转录远超 24000 字分块上限，需要多次分块
         repeat(31) { index ->
             messageDao.rows += MessageEntity(
                 id = "u$index",
@@ -348,6 +348,33 @@ class OutlineGenerationTest {
         assertTrue("应上报分块总数", events.any { it.total > 1 })
         assertTrue("应上报失败警告", events.any { it.warning?.contains("第 1 段") == true })
         assertTrue("合并阶段应到 100%", events.any { it.total > 1 && it.completed == it.total })
+    }
+
+    @Test
+    fun `three failing chunks do not stop the remaining chunks`() = runTest {
+        prepareConversation()
+        addLongRounds(31)
+        gateway.failChunkNumbers = setOf(1, 2, 3)
+
+        val generated = consolidator.generateOutlineIfNeeded("c1", ApiSettings(), force = true)
+
+        assertTrue(generated)
+        val summary = conversationDao.get("c1")!!.summary
+        assertTrue(summary.contains("第 1、2、3 段生成失败"))
+        assertFalse("第 4 段应继续生成，不能被提前跳过", summary.contains("第 4 段生成失败"))
+    }
+
+    @Test
+    fun `failure warning caps a huge failed chunk list`() {
+        val warning = buildOutlineFailureWarning(
+            failedChunks = (1..209).toList(),
+            total = 209,
+            reason = "请求失败（HTTP 429）：rate limited",
+        )
+
+        assertTrue(warning.contains("共 209/209 段生成失败"))
+        assertTrue(warning.contains("首个错误"))
+        assertTrue("不应把 209 个段号全列出来", warning.length < 300)
     }
 
     @Test

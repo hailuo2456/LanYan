@@ -210,6 +210,9 @@ class FakeModelGateway(private var reply: String = "模拟摘要") : ModelGatewa
     /** 只要请求内容包含该字符串就持续抛连接中断，用于模拟某一个分块失败。 */
     var failWhenMessageContains: String? = null
 
+    /** 指定编号的分块（"第 x/y 段对话"）持续失败，其余分块正常。 */
+    var failChunkNumbers: Set<Int> = emptySet()
+
     var nextReply: String
         get() = reply
         set(value) {
@@ -227,6 +230,13 @@ class FakeModelGateway(private var reply: String = "模拟摘要") : ModelGatewa
         val failMarker = failWhenMessageContains
         if (failMarker != null && messages.any { it.content.contains(failMarker) }) {
             throw java.io.IOException("Software caused connection abort")
+        }
+        if (failChunkNumbers.isNotEmpty()) {
+            val chunkPrompt = messages.firstOrNull { it.role == MessageRole.USER }?.content.orEmpty()
+            val chunkNumber = Regex("第 (\\d+)/\\d+ 段对话").find(chunkPrompt)?.groupValues?.get(1)?.toIntOrNull()
+            if (chunkNumber != null && chunkNumber in failChunkNumbers) {
+                throw java.io.IOException("Software caused connection abort")
+            }
         }
         if (streamFailuresRemaining > 0) {
             streamFailuresRemaining--

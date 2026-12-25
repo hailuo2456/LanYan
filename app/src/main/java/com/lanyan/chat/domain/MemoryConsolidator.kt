@@ -18,7 +18,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import java.io.IOException
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /** 手动重新生成时上报给界面的进度。 */
@@ -29,6 +28,33 @@ data class SummaryGenerationProgress(
     /** 有分块失败但仍在继续时的提示。 */
     val warning: String? = null,
 )
+
+/**
+ * 分块失败提示。失败很多时只列前几个段号并给出总数，避免把上百个序号刷满屏幕/大纲。
+ * 同时带上首个错误，方便判断是网络中断还是接口限流。
+ */
+internal fun buildOutlineFailureWarning(
+    failedChunks: List<Int>,
+    total: Int,
+    reason: String? = null,
+): String {
+    if (failedChunks.isEmpty()) return ""
+    val shown = failedChunks.take(8).joinToString("、")
+    val head = if (failedChunks.size <= 8) {
+        "第 $shown 段生成失败"
+    } else {
+        "共 ${failedChunks.size}/$total 段生成失败（如第 $shown 等）"
+    }
+    val detail = reason
+        ?.lineSequence()
+        ?.firstOrNull()
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+        ?.take(120)
+        ?.let { "；首个错误：$it" }
+        .orEmpty()
+    return "$head，大纲可能不完整$detail"
+}
 
 class MemoryConsolidator(
     private val memoryRepository: MemoryRepository,
@@ -255,7 +281,7 @@ class MemoryConsolidator(
         onProgress: ((SummaryGenerationProgress) -> Unit)? = null,
     ): String {
         val chunks = chunkTranscript(transcript, MAX_MODEL_TRANSCRIPT_CHARS)
-        if (transcript.length <= MAX_SINGLE_OUTLINE_TRANSCRIPT_CHARS || chunks.size <= 1) {
+        if (chunks.size <= 1) {
             onProgress?.invoke(SummaryGenerationProgress("正在整理对话…", total = 1))
             return modelGateway.completeResilient(
                 settings = settings,
@@ -270,13 +296,12 @@ class MemoryConsolidator(
             )
         }
 
-        // 分块并发处理：6k 的小分块不容易被网络掐断，但串行几十次太慢。
-        // 用有限的并发（默认 3 路）在速度和稳定性之间取平衡；失败的段仍会被跳过。
+        // 分块并发处理：用有限的并发在速度和稳定性之间取平衡；失败的分块跳过，不中断其余分块。
+        // 不要因为「连续几段失败」就提前跳过剩余分块：网络/限流常是瞬时的，
+        // 提前熔断会让后面本可成功的段全部被算成失败（v1.12.0 的 209 段误报）。
         val partials = arrayOfNulls<String>(chunks.size)
         val errors = arrayOfNulls<Exception>(chunks.size)
         val completedCount = AtomicInteger(0)
-        val consecutiveFailures = AtomicInteger(0)
-        val aborted = AtomicBoolean(false)
         onProgress?.invoke(
             SummaryGenerationProgress("正在整理对话（共 ${chunks.size} 段）…", completed = 0, total = chunks.size),
         )
@@ -285,7 +310,6 @@ class MemoryConsolidator(
             chunks.forEachIndexed { index, chunk ->
                 launch {
                     semaphore.withPermit {
-                        if (aborted.get()) return@withPermit
                         try {
                             val partial = modelGateway.completeResilient(
                                 settings = settings,
@@ -299,14 +323,10 @@ class MemoryConsolidator(
                                 maxTokens = 700,
                             )
                             partials[index] = partial
-                            consecutiveFailures.set(0)
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (error: Exception) {
                             errors[index] = error
-                            if (consecutiveFailures.incrementAndGet() >= MAX_CONSECUTIVE_CHUNK_FAILURES) {
-                                aborted.set(true)
-                            }
                         }
                         onProgress?.invoke(
                             SummaryGenerationProgress(
@@ -320,23 +340,20 @@ class MemoryConsolidator(
             }
         }
         val successes = chunks.indices.mapNotNull { partials[it] }
-        if (successes.isEmpty()) {
-            var firstError: Exception? = null
-            for (index in chunks.indices) {
-                val error = errors[index]
-                if (error != null) {
-                    firstError = error
-                    break
-                }
+        var firstError: Exception? = null
+        for (index in chunks.indices) {
+            val error = errors[index]
+            if (error != null) {
+                firstError = error
+                break
             }
+        }
+        if (successes.isEmpty()) {
             throw firstError ?: IOException("模型没有返回文本内容")
         }
         val failedChunks = chunks.indices.filter { partials[it] == null }.map { it + 1 }
-        val warning = if (failedChunks.isEmpty()) {
-            null
-        } else {
-            "第 ${failedChunks.joinToString("、")} 段生成失败，大纲可能不完整"
-        }
+        val warning = buildOutlineFailureWarning(failedChunks, chunks.size, firstError?.message)
+            .takeIf { it.isNotEmpty() }
         onProgress?.invoke(
             SummaryGenerationProgress(
                 stage = if (successes.size > 1) "正在合并大纲…" else "正在整理大纲…",
@@ -509,10 +526,12 @@ class MemoryConsolidator(
         const val OUTLINE_ROUND_THRESHOLD = 30
         /** 大纲生成后，每新增这么多条消息刷新一次。 */
         const val OUTLINE_REFRESH_INTERVAL = 10
-        /** 传给模型做大纲的原文长度上限。值越小单次请求越轻、越不容易被网络掐断。 */
-        const val MAX_MODEL_TRANSCRIPT_CHARS = 6_000
-        /** 短于这个长度直接一次请求生成大纲，避免分块 + 合并的额外往返。 */
-        const val MAX_SINGLE_OUTLINE_TRANSCRIPT_CHARS = 12_000
+        /**
+         * 传给模型做大纲的原文分块上限。
+         * 6,000 会把一份上百万字的长对话切成 200 多段（又慢又容易触发限流）；
+         * 24,000 对 deepseek-chat 的 64k 上下文仍有余量，同时把段数降到约四分之一。
+         */
+        const val MAX_MODEL_TRANSCRIPT_CHARS = 24_000
         /** 分块/合并请求的并发路数：提高长对话大纲生成速度。 */
         const val MAX_CHUNK_CONCURRENCY = 3
         /**
@@ -524,9 +543,6 @@ class MemoryConsolidator(
         const val MAX_MERGE_CHARS = 6_000
         /** 合并失败时直接拼接分块要点的最大长度，避免会话摘要过大。 */
         const val MAX_OUTLINE_FALLBACK_CHARS = 30_000
-        /** 连续多少个分块失败后跳过剩余分块（已成功的部分仍会合并）。 */
-        const val MAX_CONSECUTIVE_CHUNK_FAILURES = 3
-
         const val OUTLINE_SYSTEM_PROMPT =
             "你负责把一段很长的对话整理成结构化大纲。要求：\n" +
                 "1. 用中文输出，使用 Markdown 标题和列表；\n" +
