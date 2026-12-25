@@ -9,7 +9,7 @@
 ![Platform](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.0.21-7F52FF?logo=kotlin&logoColor=white)
 ![Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white)
-![Version](https://img.shields.io/badge/version-1.13.2-blue)
+![Version](https://img.shields.io/badge/version-1.13.3-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
 ---
@@ -18,6 +18,7 @@
 
 - **流式对话**：OpenAI 兼容接口，支持 DeepSeek / OpenAI / 通义兼容 / 本地 Ollama，SSE 实时输出、随时停止
 - **多模型**：最多配置 4 个模型，新对话首页显示当前模型卡片并可切换；对话开始后模型锁定，避免上下文串味
+- **后台任务跟随会话模型**：自动摘要、标题、长期记忆整理和自动/手动生成大纲，都使用该会话绑定的那个模型配置，不会错用设置页当前选中的模型
 - **模型品牌图标**：自动识别 DeepSeek、OpenAI、Claude、Gemini、Qwen（通义）、智谱 GLM、豆包、Kimi、文心、混元、Grok、Mistral、Llama、Ollama，首页大图标、顶栏和切换列表同步显示；不认识时用通用 AI 图标
 - **思考型模型空正文兼容**：后台摘要/大纲不沿用思考强度；正文为空时自动把 `max_tokens` 加倍重试；测试连接改用流式请求并把输出额度从 16 提到 512
 - **DeepSeek chat-demo 界面**：侧栏、顶栏、消息气泡与输入框按官方 chat-demo 重做；保留提示词、头像、大纲、长期记忆等全部入口与设置
@@ -49,9 +50,9 @@
 
 ## 🚀 下载与安装
 
-[![Download APK](https://img.shields.io/badge/下载-LanYan--1.13.2.apk-2ea44f?logo=android&logoColor=white)](https://github.com/hailuo2456/LanYan/releases/latest)
+[![Download APK](https://img.shields.io/badge/下载-LanYan--1.13.3.apk-2ea44f?logo=android&logoColor=white)](https://github.com/hailuo2456/LanYan/releases/latest)
 
-点击上方按钮前往 [Releases](https://github.com/hailuo2456/LanYan/releases) 下载最新的 `LanYan-1.13.2.apk`，源码压缩包也在同一页面提供。
+点击上方按钮前往 [Releases](https://github.com/hailuo2456/LanYan/releases) 下载最新的 `LanYan-1.13.3.apk`，源码压缩包也在同一页面提供。
 
 > 想体验旧版？见 [历史版本归档（1.0.0 – 1.4.0）](https://github.com/hailuo2456/LanYan/releases/tag/legacy-builds)（已废弃的液态玻璃 Beta 未收录）。
 
