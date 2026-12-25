@@ -210,7 +210,7 @@ fun SettingsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("模型与偏好设置") },
+                title = { Text("设置") },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Rounded.ArrowBack, "返回") } },
             )
         },
@@ -587,7 +587,7 @@ fun SettingsScreen(
 
                 SettingsSection(
                     title = "关于",
-                    description = "当前版本 v1.11.7 · 开源地址 github.com/hailuo2456/LanYan",
+                    description = "当前版本 v1.12.0 · 开源地址 github.com/hailuo2456/LanYan",
                 ) {
                     OutlinedButton(
                         onClick = onCheckUpdate,

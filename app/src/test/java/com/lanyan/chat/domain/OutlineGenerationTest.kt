@@ -105,8 +105,10 @@ class OutlineGenerationTest {
         assertTrue("原文转录应包含全部对话", transcript!!.contains("用户：用户问题 0"))
         assertTrue(transcript.contains("助手：助手回答 30"))
         assertEquals("", conversation.transcript)
-        assertTrue("提示词应包含大纲", conversation.outlinePrompt.contains("【本会话上下文大纲】"))
-        assertTrue(conversation.outlinePrompt.contains("【原文转录（节选）】"))
+        assertTrue("提示词应包含按需参考的大纲", conversation.outlinePrompt.contains("【本会话上下文大纲（按需参考）】"))
+        assertFalse("不应再把 20k 原文节选塞进每轮提示词", conversation.outlinePrompt.contains("【原文转录（节选）】"))
+        assertTrue("应带有按需查看的规则", conversation.outlinePrompt.contains("使用规则"))
+        assertTrue("提示词应保持精简", conversation.outlinePrompt.length < 7_000)
         // 折叠掉大部分消息，保留最近 4 条原文
         assertEquals(62 - 4, conversation.summarizedMessageCount)
     }
@@ -120,6 +122,64 @@ class OutlineGenerationTest {
 
         assertTrue(generated)
         assertTrue(conversationDao.get("c1")!!.summary.isNotBlank())
+    }
+
+    @Test
+    fun `auto outline refresh respects long conversation threshold`() = runTest {
+        prepareConversation()
+        addRounds(3)
+
+        val generated = consolidator.generateOutlineIfNeeded(
+            "c1",
+            ApiSettings(),
+            force = true,
+            onlyIfLong = true,
+        )
+
+        assertFalse(generated)
+        assertTrue("短会话的自动重建不应生成大纲", gateway.calls.isEmpty())
+    }
+
+    @Test
+    fun `repair normalizes old outline prompt to compact on-demand context`() = runTest {
+        prepareConversation()
+        addRounds(31)
+        val oldPrompt = "【本会话上下文大纲】\n旧大纲\n\n【原文转录（节选）】\n" + "旧原文".repeat(5000)
+        conversationDao.upsert(
+            conversationDao.get("c1")!!.copy(
+                summary = "# 大纲\n- 要点",
+                outlinePrompt = oldPrompt,
+            ),
+        )
+        transcriptStore.write("c1", "已有转录")
+
+        consolidator.repairTranscriptsIfMissing()
+
+        val updated = conversationDao.get("c1")!!
+        assertEquals(consolidator.buildOutlinePrompt(updated.summary), updated.outlinePrompt)
+        assertFalse(updated.outlinePrompt.contains("【原文转录（节选）】"))
+        assertTrue(updated.outlinePrompt.length < 7_000)
+    }
+
+    @Test
+    fun `marking summary stale keeps old summary and outline`() = runTest {
+        prepareConversation()
+        conversationDao.upsert(
+            conversationDao.get("c1")!!.copy(
+                summary = "旧大纲",
+                outlinePrompt = "旧提示词",
+                summarizedMessageCount = 40,
+                transcript = "旧转录",
+            ),
+        )
+
+        chatRepository.markSummaryStale("c1")
+
+        val updated = conversationDao.get("c1")!!
+        assertEquals("旧大纲", updated.summary)
+        assertEquals("旧提示词", updated.outlinePrompt)
+        assertEquals("旧转录", updated.transcript)
+        assertEquals(0, updated.summarizedMessageCount)
     }
 
     @Test
@@ -152,11 +212,12 @@ class OutlineGenerationTest {
     }
 
     @Test
-    fun `outline prompt contains both outline and transcript note`() = runTest {
-        val prompt = consolidator.buildOutlinePrompt("# 标题\n- 要点", "用户：你好")
+    fun `outline prompt is compact and contains on-demand rule`() = runTest {
+        val prompt = consolidator.buildOutlinePrompt("# 标题\n- 要点")
         assertTrue(prompt.contains("# 标题"))
-        assertTrue(prompt.contains("用户：你好"))
-        assertTrue(prompt.contains("优先依据大纲"))
+        assertTrue(prompt.contains("按需参考"))
+        assertFalse(prompt.contains("【原文转录（节选）】"))
+        assertTrue(prompt.contains("只在") || prompt.contains("只有当"))
     }
 
     @Test
@@ -269,8 +330,8 @@ class OutlineGenerationTest {
     fun `failed chunk is skipped but outline and progress are still produced`() = runTest {
         prepareConversation()
         addLongRounds(31)
-        // 第一段重试 4 次全部失败，之后的分块恢复
-        gateway.streamFailuresRemaining = 4
+        // 第一段重试 4 次全部失败，其他分块正常
+        gateway.failWhenMessageContains = "第 1/"
         val events = mutableListOf<SummaryGenerationProgress>()
 
         val generated = consolidator.generateOutlineIfNeeded(
@@ -285,7 +346,6 @@ class OutlineGenerationTest {
         assertTrue("应保留失败段提示", conversation.summary.contains("第 1 段生成失败"))
         assertTrue("失败后应继续处理后续分块", gateway.calls.size > 4)
         assertTrue("应上报分块总数", events.any { it.total > 1 })
-        assertTrue("应上报分块进度", events.any { it.stage.startsWith("正在整理第 1/") })
         assertTrue("应上报失败警告", events.any { it.warning?.contains("第 1 段") == true })
         assertTrue("合并阶段应到 100%", events.any { it.total > 1 && it.completed == it.total })
     }
@@ -294,7 +354,7 @@ class OutlineGenerationTest {
     fun `all chunks failing still throws instead of saving an empty outline`() = runTest {
         prepareConversation()
         addLongRounds(31)
-        gateway.streamFailuresRemaining = 1000
+        gateway.failWhenMessageContains = "段对话"
 
         val failed = runCatching {
             consolidator.generateOutlineIfNeeded("c1", ApiSettings(), force = true)

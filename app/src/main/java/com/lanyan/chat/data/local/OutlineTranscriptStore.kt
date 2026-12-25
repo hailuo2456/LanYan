@@ -15,6 +15,9 @@ interface OutlineTranscriptStore {
     fun read(conversationId: String): String?
     fun delete(conversationId: String)
     fun exists(conversationId: String): Boolean = read(conversationId) != null
+    /** 按需读取一段转录，避免把整个超长文件一次性读进内存。 */
+    fun readRange(conversationId: String, offsetChars: Int, maxChars: Int): String? =
+        read(conversationId)?.drop(offsetChars.coerceAtLeast(0))?.take(maxChars.coerceAtLeast(0))
 }
 
 class FileOutlineTranscriptStore(context: Context) : OutlineTranscriptStore {
@@ -38,6 +41,33 @@ class FileOutlineTranscriptStore(context: Context) : OutlineTranscriptStore {
     }
 
     override fun exists(conversationId: String): Boolean = fileFor(conversationId).exists()
+
+    override fun readRange(conversationId: String, offsetChars: Int, maxChars: Int): String? {
+        val file = fileFor(conversationId)
+        if (!file.exists()) return null
+        val start = offsetChars.coerceAtLeast(0)
+        val limit = maxChars.coerceAtLeast(0)
+        return runCatching {
+            file.bufferedReader(Charsets.UTF_8).use { reader ->
+                var toSkip = start.toLong()
+                while (toSkip > 0) {
+                    val skipped = reader.skip(toSkip)
+                    if (skipped <= 0) break
+                    toSkip -= skipped
+                }
+                val out = StringBuilder(minOf(limit, 16_384))
+                val buffer = CharArray(minOf(maxOf(limit, 1), 8192))
+                var remaining = limit
+                while (remaining > 0) {
+                    val read = reader.read(buffer, 0, minOf(buffer.size, remaining))
+                    if (read < 0) break
+                    out.append(buffer, 0, read)
+                    remaining -= read
+                }
+                out.toString()
+            }
+        }.getOrNull()
+    }
 
     override fun delete(conversationId: String) {
         fileFor(conversationId).delete()

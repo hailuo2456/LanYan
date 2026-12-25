@@ -207,6 +207,9 @@ class FakeModelGateway(private var reply: String = "模拟摘要") : ModelGatewa
     /** 前 N 次 streamChat 抛出连接中断，用于测试后台任务的自动重试。 */
     var streamFailuresRemaining: Int = 0
 
+    /** 只要请求内容包含该字符串就持续抛连接中断，用于模拟某一个分块失败。 */
+    var failWhenMessageContains: String? = null
+
     var nextReply: String
         get() = reply
         set(value) {
@@ -221,6 +224,10 @@ class FakeModelGateway(private var reply: String = "模拟摘要") : ModelGatewa
         onTruncatedNotice: () -> Unit,
     ): String {
         calls += messages
+        val failMarker = failWhenMessageContains
+        if (failMarker != null && messages.any { it.content.contains(failMarker) }) {
+            throw java.io.IOException("Software caused connection abort")
+        }
         if (streamFailuresRemaining > 0) {
             streamFailuresRemaining--
             throw java.io.IOException("Software caused connection abort")

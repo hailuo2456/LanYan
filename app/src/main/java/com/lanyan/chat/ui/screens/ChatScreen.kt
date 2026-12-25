@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -69,7 +70,6 @@ import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
@@ -87,7 +87,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -103,6 +102,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -405,6 +405,13 @@ private fun ChatContent(
         else -> state.settings.model.ifBlank { "未配置模型" }
     }
     val canSwitchModel = state.settings.profiles.size >= 2 && !isGroup
+    val onModelClick: () -> Unit = {
+        if (state.currentConversationId != null) {
+            showModelLocked = true
+        } else {
+            showModelPicker = true
+        }
+    }
     LaunchedEffect(state.notice) {
         state.notice?.let {
             snackbarHostState.showSnackbar(it)
@@ -451,56 +458,105 @@ private fun ChatContent(
                 MaterialTheme.colorScheme.background
             },
         topBar = {
-            CenterAlignedTopAppBar(
-                navigationIcon = {
-                    if (compact) IconButton(onClick = onMenu) { Icon(Icons.Rounded.Menu, "历史会话") }
-                },
-                title = {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            // DeepSeek chat-demo 式顶栏：桌面端左侧标题 + 右侧模型选择；
+            // 紧凑端是菜单 / 标题 / 新对话三件套。
+            if (compact) {
+                Box(
+                    modifier = Modifier.fillMaxWidth().statusBarsPadding().height(56.dp).padding(horizontal = 4.dp),
+                ) {
+                    IconButton(
+                        onClick = onMenu,
+                        modifier = Modifier.align(Alignment.CenterStart).size(44.dp),
+                    ) {
+                        Icon(
+                            Icons.Rounded.Menu,
+                            contentDescription = "历史会话",
+                            modifier = Modifier.size(22.dp),
+                            tint = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                    Column(
+                        modifier = Modifier.align(Alignment.Center).padding(horizontal = 46.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
                         Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
-                                .then(
-                                    if (canSwitchModel) {
-                                        Modifier.clickable {
-                                            if (state.currentConversationId != null) {
-                                                showModelLocked = true
-                                            } else {
-                                                showModelPicker = true
-                                            }
-                                        }
-                                    } else {
-                                        Modifier
-                                    },
-                                )
-                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                                .then(if (canSwitchModel) Modifier.clickable { onModelClick() } else Modifier)
+                                .padding(horizontal = 4.dp),
                         ) {
                             Text(
                                 modelLabel,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                             if (canSwitchModel) {
                                 Icon(
                                     Icons.Rounded.ChevronRight,
                                     contentDescription = "切换模型",
-                                    modifier = Modifier.size(14.dp),
+                                    modifier = Modifier.size(12.dp),
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                         }
                     }
-                },
-                actions = { IconButton(onClick = onNewChat) { Icon(Icons.Rounded.Add, "新对话") } },
-                    colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
-                        containerColor = if (!backgroundPath.isNullOrBlank()) {
-                            Color.Transparent
-                        } else {
-                            MaterialTheme.colorScheme.background
-                        },
-                    ),
-            )
+                    IconButton(
+                        onClick = onNewChat,
+                        modifier = Modifier.align(Alignment.CenterEnd).size(44.dp),
+                    ) {
+                        Icon(
+                            Icons.Rounded.Add,
+                            contentDescription = "新对话",
+                            modifier = Modifier.size(22.dp),
+                            tint = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .height(60.dp)
+                        .padding(start = 18.dp, end = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        title,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(100))
+                            .then(if (canSwitchModel) Modifier.clickable { onModelClick() } else Modifier)
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                    ) {
+                        Text(
+                            modelLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (canSwitchModel) {
+                            Icon(
+                                Icons.Rounded.ChevronRight,
+                                contentDescription = "切换模型",
+                                modifier = Modifier.size(14.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
         bottomBar = {
@@ -551,6 +607,7 @@ private fun ChatContent(
             if (state.messages.isEmpty()) {
                 EmptyChat(
                     modifier = Modifier.fillMaxSize(),
+                    compact = compact,
                     suggestions = state.suggestions,
                     suggestionsLoading = state.suggestionsLoading,
                     onSuggestion = { onSend(it, emptyList(), emptyList()) },
@@ -569,8 +626,13 @@ private fun ChatContent(
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 18.dp, vertical = 20.dp),
-                    verticalArrangement = Arrangement.spacedBy(24.dp),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                        start = 20.dp,
+                        end = 20.dp,
+                        top = 12.dp,
+                        bottom = 24.dp,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
                 ) {
                     items(state.messages, key = { it.id }) { message ->
                         val sender = message.senderConversationId
@@ -592,7 +654,7 @@ private fun ChatContent(
                                     null
                                 },
                                 onToggleReasoning = { toggleReasoningAndKeepPosition(message.id) },
-                                modifier = Modifier.widthIn(max = 800.dp).fillMaxWidth(),
+                                modifier = Modifier.widthIn(max = 780.dp).fillMaxWidth(),
                             )
                         }
                     }
@@ -729,6 +791,7 @@ private fun ChatContent(
 
 @Composable
 private fun EmptyChat(
+    compact: Boolean,
     suggestions: List<String>,
     suggestionsLoading: Boolean,
     onSuggestion: (String) -> Unit,
@@ -748,13 +811,15 @@ private fun EmptyChat(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.size(64.dp)) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(Icons.Rounded.AutoAwesome, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(30.dp))
-            }
-        }
-        Spacer(Modifier.height(20.dp))
-        Text(appStyle.welcomeTitle, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+        Text(
+            appStyle.welcomeTitle,
+            style = MaterialTheme.typography.headlineSmall.copy(
+                fontSize = if (compact) 20.sp else 24.sp,
+                lineHeight = if (compact) 28.sp else 32.sp,
+                fontWeight = if (compact) FontWeight.Medium else FontWeight.SemiBold,
+            ),
+            textAlign = TextAlign.Center,
+        )
         if (appStyle.welcomeSubtitle.isNotBlank()) {
             Spacer(Modifier.height(8.dp))
             Text(
@@ -766,10 +831,16 @@ private fun EmptyChat(
         Spacer(Modifier.height(18.dp))
         if (onOpenSettings != null) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedButton(onClick = onOpenSettings, shape = RoundedCornerShape(appStyle.radiusXLarge)) {
-                    Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
+                OutlinedButton(
+                    onClick = onOpenSettings,
+                    shape = RoundedCornerShape(18.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.height(36.dp),
+                ) {
+                    Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(17.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("提示词与头像")
+                    Text("提示词与头像", style = MaterialTheme.typography.labelMedium)
                 }
                 IconButton(onClick = { showInfo = true }, modifier = Modifier.size(32.dp)) {
                     Icon(
@@ -791,26 +862,48 @@ private fun EmptyChat(
         }
         if (groupModeEnabled) {
             Spacer(Modifier.height(10.dp))
-            OutlinedButton(onClick = onCreateGroup, shape = RoundedCornerShape(appStyle.radiusXLarge)) {
-                Icon(Icons.Rounded.Groups, contentDescription = null, modifier = Modifier.size(18.dp))
+            OutlinedButton(
+                onClick = onCreateGroup,
+                shape = RoundedCornerShape(18.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.height(36.dp),
+            ) {
+                Icon(Icons.Rounded.Groups, contentDescription = null, modifier = Modifier.size(17.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("群组模式（Beta）")
+                Text("群组模式（Beta）", style = MaterialTheme.typography.labelMedium)
             }
         }
         // 推荐问题可在设置里关闭：关闭后连同「换一批」一起隐藏，
         // 不再占用首页空间，也不会再消耗 Token 生成。
         if (suggestionsEnabled) {
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(22.dp))
             (suggestions.ifEmpty { SuggestionEngine.FALLBACK }).forEach { suggestion ->
                 Surface(
-                    shape = RoundedCornerShape(appStyle.radiusLarge),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.widthIn(max = 520.dp).fillMaxWidth().clickable { onSuggestion(suggestion) },
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                    modifier = Modifier
+                        .widthIn(max = 520.dp)
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .clickable { onSuggestion(suggestion) },
                 ) {
-                    Text(suggestion, modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp))
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(suggestion, style = MaterialTheme.typography.bodyMedium)
+                    }
                 }
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
             }
             TextButton(
                 onClick = onRefreshSuggestions,
@@ -860,19 +953,18 @@ private fun MessageItem(
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.Top) {
                 Column(horizontalAlignment = Alignment.End, modifier = Modifier.weight(1f)) {
                     Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        shape = RoundedCornerShape(
-                            topStart = appStyle.radiusLarge,
-                            topEnd = appStyle.radiusLarge,
-                            bottomStart = appStyle.radiusTiny,
-                            bottomEnd = appStyle.radiusLarge,
-                        ),
+                        color = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) {
+                            MaterialTheme.colorScheme.surfaceContainer
+                        } else {
+                            MaterialTheme.colorScheme.primaryContainer
+                        },
+                        shape = RoundedCornerShape(22.dp),
                         modifier = Modifier.widthIn(max = bubbleMaxWidth).clickable { actionsVisible = !actionsVisible },
                     ) {
                     Column(
                         modifier = Modifier.padding(
                             horizontal = if (imageFiles.isEmpty()) 16.dp else 12.dp,
-                            vertical = if (imageFiles.isEmpty()) 12.dp else 10.dp,
+                            vertical = 10.dp,
                         ),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
@@ -1348,14 +1440,9 @@ private fun ChatInput(
             ) {
                 Column {
                     Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        shape = RoundedCornerShape(
-                            topStart = appStyle.radiusLarge,
-                            topEnd = appStyle.radiusLarge,
-                            bottomStart = appStyle.radiusSmall,
-                            bottomEnd = appStyle.radiusSmall,
-                        ),
-                        modifier = Modifier.widthIn(max = 820.dp).fillMaxWidth(),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.widthIn(max = 780.dp).fillMaxWidth(),
                     ) {
                         Row(
                             modifier = Modifier.padding(start = 18.dp, end = 8.dp, top = 8.dp, bottom = 4.dp),
@@ -1378,7 +1465,7 @@ private fun ChatInput(
             if (pendingImages.isNotEmpty()) {
                 Row(
                     modifier = Modifier
-                        .widthIn(max = 820.dp)
+                        .widthIn(max = 780.dp)
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState())
                         .padding(bottom = 8.dp),
@@ -1412,12 +1499,13 @@ private fun ChatInput(
             val canSend = sending || value.isNotBlank() || pendingImages.isNotEmpty() || pendingFileCount > 0
             // 输入框卡片：文字在上，长期记忆与发送等操作放在卡片内部下方
             Surface(
-                shape = RoundedCornerShape(appStyle.radiusXXLarge),
-                color = Color.Transparent,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.widthIn(max = 820.dp).fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp),
+                color = if (transparentBackground) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerLowest,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                shadowElevation = if (transparentBackground) 0.dp else 1.dp,
+                modifier = Modifier.widthIn(max = 780.dp).fillMaxWidth(),
             ) {
-                Column(modifier = Modifier.padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 6.dp)) {
+                Column(modifier = Modifier.padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 8.dp)) {
                     BasicTextField(
                         value = value,
                         onValueChange = onValueChange,
@@ -1449,29 +1537,31 @@ private fun ChatInput(
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         IconButton(
                             onClick = onPickImage,
                             enabled = !sending && !editing && pendingImages.size < MAX_ATTACHMENTS,
-                            modifier = Modifier.size(38.dp),
+                            modifier = Modifier.size(36.dp),
                         ) {
                             Icon(
                                 Icons.Rounded.Image,
                                 contentDescription = "添加图片",
-                                modifier = Modifier.size(20.dp),
+                                modifier = Modifier.size(19.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                         IconButton(
                             onClick = onPickFile,
                             enabled = !sending && !editing && pendingFileCount < MAX_ATTACHMENTS,
-                            modifier = Modifier.size(38.dp),
+                            modifier = Modifier.size(36.dp),
                         ) {
                             Icon(
                                 Icons.Rounded.AttachFile,
                                 contentDescription = "添加文件",
-                                modifier = Modifier.size(20.dp),
+                                modifier = Modifier.size(19.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                         AnimatedVisibility(
@@ -1480,11 +1570,11 @@ private fun ChatInput(
                             exit = fadeOut() + scaleOut(targetScale = 0.9f),
                         ) {
                             Surface(
-                                shape = RoundedCornerShape(appStyle.radiusLarge),
+                                shape = RoundedCornerShape(18.dp),
                                 color = if (memoryEnabled) {
-                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.92f)
+                                    MaterialTheme.colorScheme.primaryContainer
                                 } else {
-                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.92f)
+                                    Color.Transparent
                                 },
                                 border = BorderStroke(
                                     1.dp,
@@ -1494,10 +1584,14 @@ private fun ChatInput(
                                         MaterialTheme.colorScheme.outlineVariant
                                     },
                                 ),
-                                modifier = Modifier.padding(start = 4.dp).clickable { onToggleMemory() },
+                                modifier = Modifier
+                                    .padding(start = 4.dp)
+                                    .height(34.dp)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .clickable { onToggleMemory() },
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    modifier = Modifier.padding(horizontal = 12.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Icon(
@@ -1527,13 +1621,13 @@ private fun ChatInput(
                         IconButton(
                             onClick = if (sending) onStop else onSend,
                             enabled = canSend,
-                            modifier = Modifier.size(40.dp),
+                            modifier = Modifier.size(38.dp),
                         ) {
                             Surface(
                                 shape = CircleShape,
-                                color = if (canSend) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                                color = if (canSend) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
                             ) {
-                                Box(modifier = Modifier.padding(8.dp)) {
+                                Box(modifier = Modifier.padding(7.dp)) {
                                     Icon(
                                         if (sending) Icons.Rounded.Stop else Icons.Rounded.ArrowUpward,
                                         if (sending) "停止生成" else "发送",
@@ -1547,9 +1641,9 @@ private fun ChatInput(
                 }
             }
             Text(
-                "内容由 AI 生成，请核对重要信息${if (memoryEnabled) " · 长期记忆已开启" else ""}",
+                "内容由 AI 生成，请仔细甄别",
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
                 modifier = Modifier.padding(top = 6.dp),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

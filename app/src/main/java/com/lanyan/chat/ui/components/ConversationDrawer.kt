@@ -1,22 +1,26 @@
 package com.lanyan.chat.ui.components
 
 import android.graphics.Bitmap
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -35,7 +39,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
@@ -51,6 +54,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -61,6 +68,7 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import com.lanyan.chat.data.local.ConversationEntity
 import com.lanyan.chat.data.local.FileOutlineTranscriptStore
+import com.lanyan.chat.domain.buildOutlineContextPrompt
 import com.lanyan.chat.ui.theme.AppStyle
 import com.lanyan.chat.ui.theme.LocalAppStyle
 import com.lanyan.chat.ui.theme.SidebarStyle
@@ -98,9 +106,14 @@ fun ConversationDrawer(
 
     Surface(
         modifier = modifier.fillMaxHeight(),
-        color = if (deepSeekSidebar) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.surface,
+        color = if (deepSeekSidebar) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.surface,
     ) {
-        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 18.dp)) {
+        Column(
+            modifier = Modifier.padding(
+                horizontal = if (deepSeekSidebar) 12.dp else 14.dp,
+                vertical = if (deepSeekSidebar) 6.dp else 18.dp,
+            ),
+        ) {
             if (!deepSeekSidebar) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 8.dp)) {
                     Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
@@ -135,30 +148,93 @@ fun ConversationDrawer(
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                 )
             } else {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = query,
-                        onValueChange = { query = it },
-                        placeholder = { Text("搜索对话内容") },
-                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(appStyle.radiusLarge),
-                        modifier = Modifier.weight(1f),
+                // DeepSeek chat-demo 侧栏：蓝色品牌字、白色胶囊新对话、细分隔线和日期分组。
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(start = 6.dp, top = 12.dp, bottom = 12.dp, end = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "澜言",
+                        color = MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
                     )
-                    IconButton(onClick = onNewChat) {
-                        Icon(Icons.Rounded.Add, contentDescription = "开启新对话")
+                }
+                Surface(
+                    shape = RoundedCornerShape(100),
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+                    ),
+                    shadowElevation = 1.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(40.dp)
+                        .clip(RoundedCornerShape(100))
+                        .clickable(onClick = onNewChat),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(
+                            Icons.Rounded.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                            tint = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("开启新对话", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium)
                     }
                 }
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(10.dp))
+                Surface(
+                    shape = RoundedCornerShape(100),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    modifier = Modifier.fillMaxWidth().height(36.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            Icons.Rounded.Search,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        BasicTextField(
+                            value = query,
+                            onValueChange = { query = it },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodySmall.copy(color = MaterialTheme.colorScheme.onSurface),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            modifier = Modifier.weight(1f),
+                            decorationBox = { inner ->
+                                if (query.isEmpty()) {
+                                    Text(
+                                        "搜索历史会话",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                inner()
+                            },
+                        )
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
             }
-            LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 if (deepSeekSidebar) {
                     grouped.forEach { (label, list) ->
                         item(key = "header-$label") {
                             Text(
                                 label,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                             )
                         }
@@ -200,14 +276,24 @@ fun ConversationDrawer(
                     }
                 }
             }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Row(
-                modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenSettings).padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Icons.Rounded.Settings, contentDescription = null)
-                Spacer(Modifier.width(14.dp))
-                Text("设置", modifier = Modifier.weight(1f))
+            if (deepSeekSidebar) {
+                Column(modifier = Modifier.navigationBarsPadding()) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+                    Spacer(Modifier.height(4.dp))
+                    SidebarBottomAction(Icons.Rounded.Memory, "记忆中心", onOpenMemories)
+                    SidebarBottomAction(Icons.Rounded.Settings, "设置", onOpenSettings)
+                    Spacer(Modifier.height(4.dp))
+                }
+            } else {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenSettings).padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Rounded.Settings, contentDescription = null)
+                    Spacer(Modifier.width(14.dp))
+                    Text("设置", modifier = Modifier.weight(1f))
+                }
             }
         }
     }
@@ -270,6 +356,12 @@ fun ConversationDrawer(
  * 普通浏览看「大纲」即可；记不清细节时切到「原文转录」查原文；
  * 「提示词」是注入系统提示词的那段上下文，供用户检查。
  */
+private data class OutlineTranscriptPage(
+    val text: String,
+    val hasMore: Boolean,
+    val fromFile: Boolean,
+)
+
 @Composable
 private fun ConversationOutlineDialog(
     conversation: ConversationEntity,
@@ -277,29 +369,47 @@ private fun ConversationOutlineDialog(
     onRegenerate: () -> Unit,
 ) {
     val context = LocalContext.current
-    var fullTranscript by remember(conversation.id) { mutableStateOf<String?>(null) }
-    var transcriptLoaded by remember(conversation.id) { mutableStateOf(false) }
-    LaunchedEffect(conversation.id) {
-        fullTranscript = withContext(Dispatchers.IO) {
-            runCatching { FileOutlineTranscriptStore(context).read(conversation.id) }.getOrNull()
-        }
-        transcriptLoaded = true
-    }
-    var tab by remember { mutableIntStateOf(0) }
+    val outlineMode = conversation.outlinePrompt.isNotBlank()
+    var tab by remember(conversation.id) { mutableIntStateOf(0) }
     val tabs = listOf("大纲", "原文转录", "提示词")
-    val content = when (tab) {
-        0 -> conversation.summary
-        1 -> fullTranscript ?: conversation.transcript
-        else -> conversation.outlinePrompt
+    val pageChars = 20_000
+    var transcriptOffset by remember(conversation.id) { mutableIntStateOf(0) }
+    var transcriptPage by remember(conversation.id) { mutableStateOf<OutlineTranscriptPage?>(null) }
+    var transcriptLoading by remember(conversation.id) { mutableStateOf(false) }
+
+    // 以前一打开弹窗就把整个转录文件读进内存；现在只有切到「原文转录」才分页按需读取。
+    LaunchedEffect(tab, transcriptOffset, conversation.id, conversation.summary.length) {
+        if (tab != 1) return@LaunchedEffect
+        transcriptLoading = true
+        transcriptPage = withContext(Dispatchers.IO) {
+            val store = FileOutlineTranscriptStore(context)
+            val hasFile = runCatching { store.exists(conversation.id) }.getOrDefault(false)
+            val raw = if (hasFile) {
+                store.readRange(conversation.id, transcriptOffset, pageChars + 1)
+            } else {
+                conversation.transcript.drop(transcriptOffset.coerceAtLeast(0)).take(pageChars + 1)
+            }
+            raw?.let {
+                OutlineTranscriptPage(
+                    text = it.take(pageChars),
+                    hasMore = it.length > pageChars,
+                    fromFile = hasFile,
+                )
+            }
+        }
+        transcriptLoading = false
     }
-    val transcriptLoading = tab == 1 && !transcriptLoaded
-    val transcriptTruncated = tab == 1 && transcriptLoaded && fullTranscript == null &&
-        conversation.transcript.startsWith("（较早内容已省略）")
+
+    val promptContent = if (outlineMode) {
+        buildOutlineContextPrompt(conversation.summary)
+    } else {
+        conversation.outlinePrompt
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("会话大纲") },
         text = {
-            Column(modifier = Modifier.heightIn(max = 460.dp)) {
+            Column(modifier = Modifier.heightIn(max = 500.dp)) {
                 TabRow(selectedTabIndex = tab) {
                     tabs.forEachIndexed { index, label ->
                         Tab(
@@ -310,44 +420,94 @@ private fun ConversationOutlineDialog(
                     }
                 }
                 Spacer(Modifier.height(10.dp))
-                if (transcriptLoading) {
-                    Text(
-                        "正在读取原文转录…",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else if (content.isBlank()) {
-                    Text(
-                        when {
-                            tab == 0 -> "对话超过 30 轮后会自动生成大纲、原文转录和提示词；也可以点下方「重新生成」。"
-                            tab == 1 -> "暂无完整转录。点下方「重新生成」可补全。"
-                            else -> "暂无内容。"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else {
-                    if (transcriptTruncated) {
-                        Text(
-                            "当前显示的是旧版保存的截断转录，点下方「重新生成」可补全完整转录。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(bottom = 6.dp),
-                        )
+                when (tab) {
+                    0 -> {
+                        if (conversation.summary.isBlank()) {
+                            Text(
+                                "对话超过 30 轮后会自动生成大纲、原文转录和提示词；也可以点下方「重新生成」。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else {
+                            OutlineTextBlocks(conversation.summary)
+                        }
                     }
-                    // 分块渲染，避免把整段超长原文一次性交给单个 Text 布局
-                    val chunks = remember(content) { splitForDisplay(content) }
-                    LazyColumn(
-                        modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
-                    ) {
-                        items(chunks) { part ->
-                            SelectionContainer {
+                    1 -> {
+                        val page = transcriptPage
+                        if (transcriptLoading) {
+                            Text(
+                                "正在读取原文转录…",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else if (page == null || page.text.isEmpty()) {
+                            if (transcriptOffset > 0) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("已到末尾", style = MaterialTheme.typography.bodySmall)
+                                    TextButton(
+                                        onClick = {
+                                            transcriptOffset = (transcriptOffset - pageChars).coerceAtLeast(0)
+                                        },
+                                    ) { Text("上一段") }
+                                }
+                            } else {
                                 Text(
-                                    text = part,
+                                    "暂无完整转录。点下方「重新生成」可补全。",
                                     style = MaterialTheme.typography.bodySmall,
-                                    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
+                        } else {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    "按需读取第 ${transcriptOffset + 1}–${transcriptOffset + page.text.length} 字",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(
+                                    enabled = transcriptOffset > 0,
+                                    onClick = {
+                                        transcriptOffset = (transcriptOffset - pageChars).coerceAtLeast(0)
+                                    },
+                                ) { Text("上一段") }
+                                TextButton(
+                                    enabled = page.hasMore,
+                                    onClick = { transcriptOffset += pageChars },
+                                ) { Text("下一段") }
+                            }
+                            if (!page.fromFile && conversation.transcript.startsWith("（较早内容已省略）")) {
+                                Text(
+                                    "当前显示的是旧版保存的截断转录，点下方「重新生成」可补全完整转录。",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(bottom = 6.dp),
+                                )
+                            }
+                            OutlineTextBlocks(page.text, maxHeight = 300)
+                            Text(
+                                "原文转录按需分页读取，每次最多加载 $pageChars 字，不会一次性读入整份文件。",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 6.dp),
+                            )
+                        }
+                    }
+                    else -> {
+                        if (promptContent.isBlank()) {
+                            Text(
+                                "暂无内容。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else {
+                            Text(
+                                "实际注入系统提示词的按需参考大纲（已精简，不再包含 20k 原文节选）。",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(bottom = 6.dp),
+                            )
+                            OutlineTextBlocks(promptContent)
                         }
                     }
                 }
@@ -358,6 +518,25 @@ private fun ConversationOutlineDialog(
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
     )
+}
+
+@Composable
+private fun OutlineTextBlocks(content: String, maxHeight: Int = 360) {
+    // 分块渲染，避免把整段超长文本一次性交给单个 Text 布局
+    val chunks = remember(content) { splitForDisplay(content) }
+    LazyColumn(
+        modifier = Modifier.fillMaxWidth().heightIn(max = maxHeight.dp),
+    ) {
+        items(chunks) { part ->
+            SelectionContainer {
+                Text(
+                    text = part,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -372,29 +551,68 @@ private fun ConversationRow(
     onDelete: (ConversationEntity) -> Unit,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
-    NavigationDrawerItem(
-        label = { Text(conversation.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        selected = selected,
-        onClick = { onSelect(conversation.id) },
-        icon = null,
-        badge = {
-            Box {
-                IconButton(onClick = { menuOpen = true }) {
-                    Icon(Icons.Rounded.MoreVert, contentDescription = "会话操作")
-                }
-                ConversationItemMenu(
-                    expanded = menuOpen,
-                    showConfigure = !conversation.isGroup,
-                    onDismiss = { menuOpen = false },
-                    onConfigure = { menuOpen = false; onConfigure(conversation.id) },
-                    onOutline = { menuOpen = false; onOutline(conversation) },
-                    onRename = { menuOpen = false; onRename(conversation) },
-                    onDelete = { menuOpen = false; onDelete(conversation) },
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(appStyle.radiusMedium))
+            .background(
+                if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+            )
+            .clickable { onSelect(conversation.id) }
+            .padding(start = 12.dp, end = 2.dp)
+            .height(38.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            conversation.title,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+            modifier = Modifier.weight(1f),
+        )
+        Box {
+            IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(30.dp)) {
+                Icon(
+                    Icons.Rounded.MoreVert,
+                    contentDescription = "会话操作",
+                    modifier = Modifier.size(18.dp),
+                    tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-        },
-        shape = RoundedCornerShape(appStyle.radiusSmall),
-    )
+            ConversationItemMenu(
+                expanded = menuOpen,
+                showConfigure = !conversation.isGroup,
+                onDismiss = { menuOpen = false },
+                onConfigure = { menuOpen = false; onConfigure(conversation.id) },
+                onOutline = { menuOpen = false; onOutline(conversation) },
+                onRename = { menuOpen = false; onRename(conversation) },
+                onDelete = { menuOpen = false; onDelete(conversation) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun SidebarBottomAction(icon: ImageVector, label: String, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            icon,
+            contentDescription = null,
+            modifier = Modifier.size(20.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.width(10.dp))
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+    }
 }
 
 /** DeepSeek 风格侧边栏的日期分组。 */
@@ -407,14 +625,17 @@ private fun groupByDate(
         val date = Instant.ofEpochMilli(conversation.updatedAt)
             .atZone(ZoneId.systemDefault())
             .toLocalDate()
-        val label = when (today.toEpochDay() - date.toEpochDay()) {
-            0L -> "今天"
-            1L -> "昨天"
+        val days = today.toEpochDay() - date.toEpochDay()
+        val label = when {
+            days == 0L -> "今天"
+            days == 1L -> "昨天"
+            days in 2..6 -> "7 天内"
+            days in 7..29 -> "30 天内"
             else -> "更早"
         }
         buckets.getOrPut(label) { mutableListOf() }.add(conversation)
     }
-    return listOf("今天", "昨天", "更早").mapNotNull { label ->
+    return listOf("今天", "昨天", "7 天内", "30 天内", "更早").mapNotNull { label ->
         buckets[label]?.let { label to it }
     }
 }
@@ -431,7 +652,7 @@ private fun ConversationItemMenu(
 ) {
     if (!expanded) return
     val appStyle = LocalAppStyle.current
-    val belowButton = with(LocalDensity.current) { IntOffset(0, 48.dp.roundToPx()) }
+    val belowButton = with(LocalDensity.current) { IntOffset(0, 36.dp.roundToPx()) }
     Popup(
         alignment = Alignment.TopEnd,
         offset = belowButton,

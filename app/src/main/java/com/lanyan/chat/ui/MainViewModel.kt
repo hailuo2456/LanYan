@@ -88,6 +88,8 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     private var generationJob: Job? = null
     private var maintenanceJob: Job? = null
     private var summaryGenerationJob: Job? = null
+    /** 自动大纲生成任务，按会话隔离；不会被下一条消息取消，长对话才有机会真正跑完。 */
+    private val outlineJobs = java.util.concurrent.ConcurrentHashMap<String, Job>()
     private var suggestionsJob: Job? = null
     private var launchSuggestionRefreshDone = false
 
@@ -361,6 +363,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         val conversationId = currentConversationId.value ?: return
         val baseSettings = _uiState.value.settings
         maintenanceJob?.cancel()
+        outlineJobs.remove(conversationId)?.cancel()
         _uiState.update { it.copy(sending = true, notice = null) }
         generationJob = viewModelScope.launch {
             var pending: MessageEntity? = null
@@ -391,9 +394,9 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 // 一次 SQL 删除后续消息。逐条删除会让 messages 的 Flow 每删一条就全量重查刷新一次，
                 // 超长对话会变成几千次全量刷新，直接卡死甚至 OOM 闪退。
                 container.chatRepository.deleteMessagesAfter(conversationId, target.createdAt, target.id)
-                container.chatRepository.clearSummary(conversationId)
-                // 旧大纲对应的转录文件也失效了，避免编辑后还读到包含已删除消息的旧转录
-                container.outlineTranscriptStore.delete(conversationId)
+                // 不清空摘要/大纲：旧内容继续显示，等后台重建成功后再替换。
+                // 只把已折叠条数归零，保证后续上下文仍然包含修改后的消息。
+                container.chatRepository.markSummaryStale(conversationId)
 
                 val memoryEnabled = _uiState.value.memoryOverride ?: baseSettings.memoryEnabled
                 val effective = baseSettings.withProfile(
@@ -403,9 +406,18 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 val remaining = all.subList(0, index) + edited
                 // 记忆检索与附件读取是 CPU / IO 工作，不要占用主线程
                 val prompt = withContext(Dispatchers.IO) {
+                    // 转录文件里还包含刚被删除的消息，先用剩余消息重写，避免旧转录继续展示。
+                    if (conversation.outlinePrompt.isNotBlank()) {
+                        runCatching {
+                            container.outlineTranscriptStore.write(
+                                conversationId,
+                                container.memoryConsolidator.buildTranscript(remaining),
+                            )
+                        }
+                    }
                     container.memoryEngine.prepare(
-                        // 本地 conversation 是 clearSummary 之前取的，需把所有摘要字段都清掉，
-                        // 否则旧 outlinePrompt 还会被注入系统提示词
+                        // 这一次回复不用旧摘要/旧大纲（可能提到已修改或已删除的消息）；
+                        // 数据库里的内容保持不动，界面继续显示，等后台重建。
                         conversation = conversation.copy(
                             summary = "",
                             summarizedMessageCount = 0,
@@ -474,7 +486,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 )
                 if (truncationWarning != null) showNotice(truncationWarning!!)
                 container.chatRepository.touchConversation(conversationId)
-                // 编辑后摘要已被清空，强制重建一次（长会话走大纲，短会话走普通摘要）
+                // 编辑后强制重建，但旧摘要/大纲会一直保留到新内容生成成功。
                 scheduleMaintenance(
                     conversationId = conversationId,
                     userText = messageText,
@@ -607,10 +619,11 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     )
 
     /**
-     * 一次回复结束后运行的后台维护：自动标题、长会话大纲、摘要与长期记忆提取。
+     * 一次回复结束后运行的后台维护：自动标题、摘要与长期记忆提取。
+     * 大纲生成走独立的 [outlineJobs]，不会被下一条消息取消。
      *
-     * 修改消息后也走这里；[forceSummary] 为 true 时即使没到间隔也会重建摘要，
-     * 避免编辑后摘要被清空却不再生成。
+     * 修改消息后也走这里；[forceSummary] 为 true 时强制重建摘要/大纲，
+     * 旧内容会一直保留到新内容生成成功。
      */
     private fun scheduleMaintenance(
         conversationId: String,
@@ -619,14 +632,11 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         forceSummary: Boolean = false,
     ) {
         maintenanceJob?.cancel()
+        if (settings.autoOrganizeMemory) {
+            scheduleOutlineJob(conversationId, settings, force = forceSummary)
+        }
         maintenanceJob = viewModelScope.launch(Dispatchers.IO) {
             runCatching { generateTitleIfNeeded(conversationId, settings) }
-            // 对话轮数超过 30 轮时自动生成大纲、原文转录与系统提示词
-            if (settings.autoOrganizeMemory) {
-                runCatching {
-                    container.memoryConsolidator.generateOutlineIfNeeded(conversationId, settings)
-                }
-            }
             if (settings.memoryEnabled && settings.autoOrganizeMemory) {
                 runCatching { container.memoryConsolidator.learnFromTurn(userText, conversationId) }
                 runCatching {
@@ -634,10 +644,44 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                         conversationId = conversationId,
                         settings = settings,
                         force = forceSummary,
+                        fromScratch = forceSummary,
                     )
                 }
             }
         }
+    }
+
+    /**
+     * 调度一次自动大纲生成。
+     *
+     * - 同一会话同时只允许一个自动任务；普通刷新时如果已有任务在跑就跳过，不取消它。
+     * - [force] 用于编辑后重建：取消旧任务，强制重建长会话大纲（短会话由普通摘要接手）。
+     */
+    private fun scheduleOutlineJob(
+        conversationId: String,
+        settings: ApiSettings,
+        force: Boolean = false,
+    ) {
+        val existing = outlineJobs[conversationId]
+        if (existing?.isActive == true) {
+            if (!force) return
+            existing.cancel()
+        }
+        val job = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                runCatching {
+                    container.memoryConsolidator.generateOutlineIfNeeded(
+                        conversationId = conversationId,
+                        settings = settings,
+                        force = force,
+                        onlyIfLong = true,
+                    )
+                }
+            } finally {
+                outlineJobs.remove(conversationId, coroutineContext[Job])
+            }
+        }
+        outlineJobs[conversationId] = job
     }
 
     private suspend fun generateTitleIfNeeded(conversationId: String, settings: ApiSettings) {
@@ -674,6 +718,16 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         stopGeneration()
         currentConversationId.value = id
         _uiState.update { it.copy(currentConversationId = id, messages = emptyList()) }
+        // 旧版导入的长会话没有触发过大纲维护；打开时补一次（短会话会自动跳过）。
+        maybeGenerateOutlineOnOpen(id)
+    }
+
+    private fun maybeGenerateOutlineOnOpen(conversationId: String) {
+        val settings = _uiState.value.settings
+        if (!settings.autoOrganizeMemory) return
+        val conversation = _uiState.value.conversations.firstOrNull { it.id == conversationId } ?: return
+        if (conversation.summary.isNotBlank() || conversation.outlinePrompt.isNotBlank()) return
+        scheduleOutlineJob(conversationId, settings, force = false)
     }
 
     fun renameConversation(id: String, title: String) {
@@ -1174,6 +1228,8 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         generate: suspend (ApiSettings, (SummaryGenerationProgress) -> Unit) -> Boolean,
     ) {
         if (_uiState.value.summaryGeneration?.running == true) return
+        // 手动重新生成优先，取消这个会话正在跑的自动大纲任务，避免两份同时写。
+        outlineJobs.remove(conversationId)?.cancel()
         _uiState.update {
             it.copy(summaryGeneration = SummaryGenerationUiState(title = title, stage = "正在准备…"))
         }
@@ -1289,8 +1345,14 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
             _uiState.update { it.copy(archiving = true) }
             try {
                 val result = container.chatImportService.importArchive(uri)
-                showNotice("已导入「${result.title}」，共 ${result.messageCount} 条消息")
+                val auto = _uiState.value.settings.autoOrganizeMemory
+                showNotice(
+                    "已导入「${result.title}」，共 ${result.messageCount} 条消息" +
+                        if (auto) "，正在后台整理…" else "",
+                )
                 selectConversation(result.conversationId)
+                // 导入的会话不会经历「发消息后的维护」；这里主动走一次同样的后台整理。
+                scheduleMaintenance(result.conversationId, "", _uiState.value.settings, forceSummary = false)
             } catch (error: Exception) {
                 showNotice(error.message ?: "导入失败")
             } finally {
@@ -1306,8 +1368,14 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
             _uiState.update { it.copy(archiving = true) }
             try {
                 val result = container.deepseekShareClient.import(link)
-                showNotice("已从 DeepSeek 导入「${result.title}」，共 ${result.messageCount} 条消息")
+                val auto = _uiState.value.settings.autoOrganizeMemory
+                showNotice(
+                    "已从 DeepSeek 导入「${result.title}」，共 ${result.messageCount} 条消息" +
+                        if (auto) "，正在后台整理…" else "",
+                )
                 selectConversation(result.conversationId)
+                // 之前这里只导入消息，没有触发大纲维护；现在和普通对话一样自动整理。
+                scheduleMaintenance(result.conversationId, "", _uiState.value.settings, forceSummary = false)
             } catch (error: Exception) {
                 showNotice(error.message ?: "解析分享链接失败")
             } finally {

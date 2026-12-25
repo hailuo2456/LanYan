@@ -51,8 +51,8 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private val BODY_SIZE = 17.sp
-private val BODY_LINE_HEIGHT = 30.sp
+private val BODY_SIZE = 16.sp
+private val BODY_LINE_HEIGHT = 28.sp
 private const val TAG_URL = "url"
 
 @Composable
@@ -137,14 +137,14 @@ private fun MarkdownBlocks(value: String) {
                     is MdBlock.Heading -> MarkdownText(
                         text = inlineOf(block.text),
                         fontSize = when (block.level) {
-                            1 -> 24.sp
-                            2 -> 21.sp
-                            else -> 19.sp
+                    1 -> 24.sp
+                    2 -> 22.sp
+                    else -> 20.sp
                         },
                         lineHeight = when (block.level) {
-                            1 -> 32.sp
-                            2 -> 29.sp
-                            else -> 27.sp
+                    1 -> 34.sp
+                    2 -> 32.sp
+                    else -> 30.sp
                         },
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(top = if (block.level == 1) 6.dp else 3.dp),
@@ -179,8 +179,8 @@ private fun MarkdownBlocks(value: String) {
                         Spacer(Modifier.width(10.dp))
                         MarkdownText(
                             text = inlineOf(block.text),
-                            fontSize = 16.sp,
-                            lineHeight = 27.sp,
+                    fontSize = 16.sp,
+                    lineHeight = 28.sp,
                             fontWeight = FontWeight.Medium,
                             italic = true,
                             modifier = Modifier.weight(1f),

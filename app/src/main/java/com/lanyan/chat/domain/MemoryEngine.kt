@@ -46,8 +46,10 @@ class MemoryEngine(
                 }
             }
             if (conversation.outlinePrompt.isNotBlank()) {
-                // 长会话：注入大纲 + 原文转录节选（用户可在「会话大纲」里检查这段提示词）
-                append("\n\n").append(conversation.outlinePrompt)
+                // 长会话：只注入按需参考的精简大纲，不再把 20k 原文节选一起塞进每次请求。
+                if (conversation.summary.isNotBlank()) {
+                    append("\n\n").append(buildOutlineContextPrompt(conversation.summary))
+                }
             } else if (conversation.summary.isNotBlank()) {
                 append("\n\n当前会话较早内容的摘要：\n").append(conversation.summary)
             }

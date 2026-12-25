@@ -119,6 +119,23 @@ class ChatRepository(
 
     suspend fun clearSummary(id: String) = conversationDao.clearSummary(id)
 
+    /** 只更新注入提示词，不改大纲、转录与计数。 */
+    suspend fun setOutlinePrompt(id: String, prompt: String) {
+        conversationDao.get(id)?.let {
+            conversationDao.update(it.copy(outlinePrompt = prompt))
+        }
+    }
+
+    /**
+     * 标记摘要/大纲需要重建：保留内容，只把已折叠条数归零，
+     * 让 MemoryEngine 仍然带上最近消息，避免旧计数把新消息跳过。
+     */
+    suspend fun markSummaryStale(id: String) {
+        conversationDao.get(id)?.let {
+            conversationDao.update(it.copy(summarizedMessageCount = 0))
+        }
+    }
+
     suspend fun conversationIdsWithOutline(): List<String> = conversationDao.idsWithOutlinedContent()
 
     suspend fun clearStoredTranscript(id: String) = conversationDao.clearStoredTranscript(id)

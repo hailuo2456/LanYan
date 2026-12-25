@@ -53,8 +53,8 @@ class ThemeTest {
 
     @Test
     fun `deepseek theme has near black background`() {
-        assertEquals("#0D0D0D", DeepSeekDark.background)
-        assertEquals("#4D6BFE", DeepSeekDark.primary)
+        assertEquals("#151517", DeepSeekDark.background)
+        assertEquals("#5686FE", DeepSeekDark.primary)
     }
 
     @Test
@@ -103,12 +103,12 @@ class ThemeTest {
     }
 
     @Test
-    fun `default style matches original layout`() {
+    fun `default style matches deepseek demo layout`() {
         val style = CustomTheme().toAppStyle()
-        assertEquals(12, style.cornerRadius)
-        assertEquals(SidebarStyle.DEFAULT, style.sidebarStyle)
-        assertEquals(SettingsStyle.CARDS, style.settingsStyle)
-        assertEquals(300, style.sidebarWidth)
+        assertEquals(14, style.cornerRadius)
+        assertEquals(SidebarStyle.DEEPSEEK, style.sidebarStyle)
+        assertEquals(SettingsStyle.GROUPED, style.settingsStyle)
+        assertEquals(261, style.sidebarWidth)
     }
 
     @Test
@@ -129,7 +129,8 @@ class ThemeTest {
         assertEquals(SidebarStyle.DEEPSEEK, style.sidebarStyle)
         assertEquals(SettingsStyle.GROUPED, style.settingsStyle)
         assertEquals(14, style.cornerRadius)
-        assertEquals("你好，让我们开始聊天吧", style.welcomeTitle)
+        assertEquals(261, style.sidebarWidth)
+        assertEquals("今天有什么可以帮到你？", style.welcomeTitle)
     }
 
     @Test
