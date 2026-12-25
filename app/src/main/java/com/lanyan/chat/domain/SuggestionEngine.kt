@@ -23,7 +23,7 @@ class SuggestionEngine(private val modelGateway: ModelGateway) {
                     },
                 ),
             ),
-            maxTokens = 160,
+            maxTokens = 512,
         )
         return parse(answer)
     }

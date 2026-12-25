@@ -213,6 +213,12 @@ class FakeModelGateway(private var reply: String = "模拟摘要") : ModelGatewa
     /** 指定编号的分块（"第 x/y 段对话"）持续失败，其余分块正常。 */
     var failChunkNumbers: Set<Int> = emptySet()
 
+    /** 前 N 次 streamChat 返回空正文（模拟思考内容把输出额度用完）。 */
+    var blankResponsesRemaining: Int = 0
+
+    /** 记录每次 streamChat 请求的 maxTokens，用于验证空正文时自动加倍。 */
+    val requestMaxTokens = mutableListOf<Int>()
+
     var nextReply: String
         get() = reply
         set(value) {
@@ -227,6 +233,7 @@ class FakeModelGateway(private var reply: String = "模拟摘要") : ModelGatewa
         onTruncatedNotice: () -> Unit,
     ): String {
         calls += messages
+        requestMaxTokens += settings.maxTokens
         val failMarker = failWhenMessageContains
         if (failMarker != null && messages.any { it.content.contains(failMarker) }) {
             throw java.io.IOException("Software caused connection abort")
@@ -241,6 +248,10 @@ class FakeModelGateway(private var reply: String = "模拟摘要") : ModelGatewa
         if (streamFailuresRemaining > 0) {
             streamFailuresRemaining--
             throw java.io.IOException("Software caused connection abort")
+        }
+        if (blankResponsesRemaining > 0) {
+            blankResponsesRemaining--
+            return ""
         }
         reasoning?.let { onReasoning(it) }
         if (truncated) onTruncatedNotice()

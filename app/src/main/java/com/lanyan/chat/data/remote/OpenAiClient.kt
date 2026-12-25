@@ -11,6 +11,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -172,7 +173,7 @@ class OpenAiClient(
             reasoningBuilder.append(reasoning)
             onReasoning(reasoning)
         }
-        val content = delta?.content.orEmpty()
+        val content = delta?.contentText.orEmpty()
         if (content.isNotEmpty()) {
             result.append(content)
             onDelta(content)
@@ -286,7 +287,24 @@ private data class ChatRequest(
 
 @Serializable
 private data class ChatMessageDto(val role: String, val content: JsonElement) {
-    fun text(): String = (content as? JsonPrimitive)?.contentOrNull.orEmpty()
+    fun text(): String = content.messageText()
+}
+
+/**
+ * 从 OpenAI 兼容响应里提取文本。
+ *
+ * 大多数实现是 `content: "..."`，但也有实现返回数组（多模态格式）：
+ * `[{type:"text", text:"..."}]`。同样一个字段在流式 delta 里也可能出现，
+ * 只用 JsonPrimitive 判断会把这类响应当成空内容，误报「模型没有返回文本内容」。
+ */
+private fun JsonElement?.messageText(): String = when (this) {
+    is JsonPrimitive -> contentOrNull.orEmpty()
+    is JsonArray -> joinToString("") { it.messageText() }
+    is JsonObject -> {
+        val text = this["text"]?.messageText().orEmpty()
+        if (text.isNotEmpty()) text else this["content"]?.messageText().orEmpty()
+    }
+    else -> ""
 }
 
 /** 把带图片的消息转换成 OpenAI 兼容的多模态 content 数组。 */
@@ -342,7 +360,7 @@ private data class StreamChoice(
 
 @Serializable
 private data class Delta(
-    val content: String? = null,
+    val content: JsonElement? = null,
     /**
      * DeepSeek 推理模型把思考过程放在这里（`reasoning_content`）。
      * 部分兼容实现用 `reasoning` 字段，一并接住。
@@ -350,6 +368,10 @@ private data class Delta(
     @SerialName("reasoning_content") val reasoningContent: String? = null,
     val reasoning: String? = null,
 ) {
+    /** content 可能是字符串，也可能是 [{type:"text", text:"..."}] 数组。 */
+    val contentText: String
+        get() = content.messageText()
+
     /** 两种字段名统一取值。 */
     val thinking: String?
         get() = reasoningContent?.takeIf { it.isNotEmpty() } ?: reasoning

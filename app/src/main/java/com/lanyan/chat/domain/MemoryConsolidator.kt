@@ -151,7 +151,7 @@ class MemoryConsolidator(
                     "已有摘要：\n${oldSummary.ifBlank { "无" }}\n\n新增对话：\n$transcript\n\n请生成合并后的最新摘要。",
                 ),
             ),
-            maxTokens = 500,
+            maxTokens = 1200,
         )
         onProgress?.invoke(SummaryGenerationProgress("正在保存摘要…"))
         chatRepository.updateSummary(conversationId, summary, end)
@@ -292,7 +292,7 @@ class MemoryConsolidator(
                         "请为以下对话整理大纲：\n\n$transcript",
                     ),
                 ),
-                maxTokens = 1200,
+                maxTokens = 3072,
             )
         }
 
@@ -320,7 +320,7 @@ class MemoryConsolidator(
                                         "第 ${index + 1}/${chunks.size} 段对话：\n\n$chunk",
                                     ),
                                 ),
-                                maxTokens = 700,
+                                maxTokens = 2048,
                             )
                             partials[index] = partial
                         } catch (cancelled: CancellationException) {
@@ -408,7 +408,7 @@ class MemoryConsolidator(
                                         PromptMessage(MessageRole.SYSTEM, OUTLINE_MERGE_SYSTEM_PROMPT),
                                         PromptMessage(MessageRole.USER, batch),
                                     ),
-                                    maxTokens = 1200,
+                                    maxTokens = 3072,
                                 )
                             } catch (cancelled: CancellationException) {
                                 throw cancelled

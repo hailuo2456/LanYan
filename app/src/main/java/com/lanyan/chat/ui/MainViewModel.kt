@@ -705,7 +705,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                         "助手的首次回复（截取）：${firstAssistant.content.take(300)}\n\n请输出标题。",
                 ),
             ),
-            maxTokens = 32,
+            maxTokens = 256,
         )
         val title = SuggestionEngine.cleanTitle(raw) ?: return
         val latest = container.chatRepository.getConversation(conversationId) ?: return
@@ -1080,10 +1080,11 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch {
             _uiState.update { it.copy(testingConnection = true) }
             try {
-                container.modelGateway.complete(
-                    settings.withProfile(settings.resolveProfile()),
-                    listOf(PromptMessage(MessageRole.USER, "请仅回复：连接成功")),
-                    maxTokens = 16,
+                container.modelGateway.completeResilient(
+                    settings = settings.withProfile(settings.resolveProfile()),
+                    messages = listOf(PromptMessage(MessageRole.USER, "请仅回复：连接成功")),
+                    // 给思考型模型留出余量；普通模型仍会在短答案后立即停止。
+                    maxTokens = 512,
                 )
                 showNotice("连接成功，模型响应正常")
             } catch (error: Exception) {
