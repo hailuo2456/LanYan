@@ -9,7 +9,7 @@
 ![Platform](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.0.21-7F52FF?logo=kotlin&logoColor=white)
 ![Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white)
-![Version](https://img.shields.io/badge/version-1.12.1-blue)
+![Version](https://img.shields.io/badge/version-1.13.0-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
 ---
@@ -17,7 +17,8 @@
 ## ✨ 功能
 
 - **流式对话**：OpenAI 兼容接口，支持 DeepSeek / OpenAI / 通义兼容 / 本地 Ollama，SSE 实时输出、随时停止
-- **多模型**：最多配置 4 个模型，新对话可切换；对话开始后模型锁定，避免上下文串味
+- **多模型**：最多配置 4 个模型，新对话首页显示当前模型卡片并可切换；对话开始后模型锁定，避免上下文串味
+- **模型品牌图标**：自动识别 DeepSeek、OpenAI、Claude、Gemini、Qwen（通义）、智谱 GLM、豆包、Kimi、文心、混元、Grok、Mistral、Llama、Ollama，首页大图标、顶栏和切换列表同步显示；不认识时用通用 AI 图标
 - **DeepSeek chat-demo 界面**：侧栏、顶栏、消息气泡与输入框按官方 chat-demo 重做；保留提示词、头像、大纲、长期记忆等全部入口与设置
 - **长会话大纲**：对话超过 30 轮自动生成；24k 分块 3 路并发生成，失败分块跳过但不提前熔断。系统提示词只注入精简大纲 + 按需参考规则，原文转录在页签里分页读取
 - **自动整理**：DeepSeek 分享导入、聊天归档导入后自动整理；修改消息时旧摘要/大纲保留到新内容生成成功
@@ -47,9 +48,9 @@
 
 ## 🚀 下载与安装
 
-[![Download APK](https://img.shields.io/badge/下载-LanYan--1.12.1.apk-2ea44f?logo=android&logoColor=white)](https://github.com/hailuo2456/LanYan/releases/latest)
+[![Download APK](https://img.shields.io/badge/下载-LanYan--1.13.0.apk-2ea44f?logo=android&logoColor=white)](https://github.com/hailuo2456/LanYan/releases/latest)
 
-点击上方按钮前往 [Releases](https://github.com/hailuo2456/LanYan/releases) 下载最新的 `LanYan-1.12.1.apk`，源码压缩包也在同一页面提供。
+点击上方按钮前往 [Releases](https://github.com/hailuo2456/LanYan/releases) 下载最新的 `LanYan-1.13.0.apk`，源码压缩包也在同一页面提供。
 
 > 想体验旧版？见 [历史版本归档（1.0.0 – 1.4.0）](https://github.com/hailuo2456/LanYan/releases/tag/legacy-builds)（已废弃的液态玻璃 Beta 未收录）。
 
@@ -73,7 +74,7 @@ Windows 下把 `./gradlew` 换成 `gradlew.bat`。
 
 ## 🔑 配置模型
 
-1. 打开澜言，点击左上角菜单 → **模型与偏好设置** → **模型服务**
+1. 打开澜言，点击左上角菜单 → **设置** → **模型服务**
 2. 填写 **API 地址**、**API 密钥**、**模型名称**
 3. 点「测试连接」确认可用，再保存
 
@@ -86,7 +87,7 @@ Windows 下把 `./gradlew` 换成 `gradlew.bat`。
 | 模型名称 | `deepseek-chat`（或 `deepseek-reasoner`） |
 
 - 最多可添加 4 个模型，每个模型的**名称必须唯一**；同一供应商可以配置多个不同模型
-- 配置 2 个以上后，新对话标题下方的模型名会带 `>`，点击即可切换
+- 新对话首页会显示当前模型卡片（品牌图标 + 模型名 + 切换），点它或顶栏的模型名都可切换；切换后首页大图标随之更新
 - **对话开始后不能更换模型**，此时点击会提示开启新对话
 - 本地服务（如 Ollama）：地址填 `http://<局域网IP>:11434/v1`，密钥留空
 
@@ -158,6 +159,7 @@ docs/                         开发文档与截图
 ## ⚠️ 说明
 
 - 本项目与 DeepSeek、OpenAI 等服务商无任何关联
+- 模型品牌图标来自 Lobe Icons（MIT）与 Simple Icons（CC0），详见 [模型图标来源](docs/模型图标来源.md)；商标归各品牌所有
 - 使用需要自备模型 API Key，产生的费用由对应服务商收取
 - AI 生成内容可能存在错误，请自行核对重要信息
 
