@@ -55,6 +55,7 @@ import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
@@ -130,6 +131,8 @@ import com.lanyan.chat.ui.components.ChatAvatar
 import com.lanyan.chat.ui.components.ConversationDrawer
 import com.lanyan.chat.ui.components.ConversationSettingsDialog
 import com.lanyan.chat.ui.components.MessageContent
+import com.lanyan.chat.ui.components.ModelBrand
+import com.lanyan.chat.ui.components.ModelBrandBadge
 import com.lanyan.chat.ui.components.splitForDisplay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -200,6 +203,7 @@ fun ChatScreen(
                     onCreateGroup = onCreateGroup,
                     onEditMessage = onEditMessage,
                     onToggleMemory = onToggleMemory,
+                    onOpenSettings = onOpenSettings,
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                 )
             }
@@ -253,6 +257,7 @@ fun ChatScreen(
                     onCreateGroup = onCreateGroup,
                     onEditMessage = onEditMessage,
                     onToggleMemory = onToggleMemory,
+                    onOpenSettings = onOpenSettings,
                 )
             }
         }
@@ -277,6 +282,7 @@ private fun ChatContent(
     onCreateGroup: (List<String>) -> Unit,
     onEditMessage: (String, String) -> Unit,
     onToggleMemory: () -> Unit,
+    onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
     onMenu: () -> Unit = {},
 ) {
@@ -405,6 +411,8 @@ private fun ChatContent(
         else -> state.settings.model.ifBlank { "未配置模型" }
     }
     val canSwitchModel = state.settings.profiles.size >= 2 && !isGroup
+    val activeModelName = activeProfile?.modelName?.takeIf { it.isNotBlank() } ?: state.settings.model
+    val modelBrand = if (isGroup) ModelBrand.GENERIC else ModelBrand.detect(activeModelName)
     val onModelClick: () -> Unit = {
         if (state.currentConversationId != null) {
             showModelLocked = true
@@ -486,6 +494,8 @@ private fun ChatContent(
                                 .then(if (canSwitchModel) Modifier.clickable { onModelClick() } else Modifier)
                                 .padding(horizontal = 4.dp),
                         ) {
+                            ModelBrandBadge(modelBrand, size = 15.dp, contentDescription = null)
+                            Spacer(Modifier.width(4.dp))
                             Text(
                                 modelLabel,
                                 style = MaterialTheme.typography.labelSmall,
@@ -539,6 +549,8 @@ private fun ChatContent(
                             .then(if (canSwitchModel) Modifier.clickable { onModelClick() } else Modifier)
                             .padding(horizontal = 10.dp, vertical = 6.dp),
                     ) {
+                        ModelBrandBadge(modelBrand, size = 18.dp, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
                         Text(
                             modelLabel,
                             style = MaterialTheme.typography.labelMedium,
@@ -608,6 +620,9 @@ private fun ChatContent(
                 EmptyChat(
                     modifier = Modifier.fillMaxSize(),
                     compact = compact,
+                    modelBrand = modelBrand,
+                    modelLabel = modelLabel,
+                    onSwitchModel = onModelClick,
                     suggestions = state.suggestions,
                     suggestionsLoading = state.suggestionsLoading,
                     onSuggestion = { onSend(it, emptyList(), emptyList()) },
@@ -728,35 +743,65 @@ private fun ChatContent(
     if (showModelPicker) {
         AlertDialog(
             onDismissRequest = { showModelPicker = false },
-            title = { Text("选择模型") },
+            title = { Text("切换模型") },
             text = {
-                Column {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    if (state.settings.profiles.isEmpty()) {
+                        Text(
+                            "还没有配置模型，请到 设置 → 模型配置 添加。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     state.settings.profiles.forEach { profile ->
+                        val selected = activeProfile?.id == profile.id
+                        val profileBrand = ModelBrand.detect(profile.modelName.ifBlank { state.settings.model })
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(
+                                    if (selected) {
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                                    } else {
+                                        Color.Transparent
+                                    },
+                                )
                                 .clickable {
                                     onSelectDraftModel(profile.id)
                                     showModelPicker = false
                                 }
-                                .padding(vertical = 8.dp),
+                                .padding(horizontal = 8.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            RadioButton(selected = activeProfile?.id == profile.id, onClick = null)
+                            ModelBrandBadge(profileBrand, size = 34.dp, contentDescription = profileBrand.displayName)
                             Spacer(Modifier.width(10.dp))
-                            Column {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(profile.label, fontWeight = FontWeight.Medium)
                                 Text(
                                     profile.modelName,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            if (selected) {
+                                Icon(
+                                    Icons.Rounded.CheckCircle,
+                                    contentDescription = "当前模型",
+                                    modifier = Modifier.size(20.dp),
+                                    tint = MaterialTheme.colorScheme.primary,
                                 )
                             }
                         }
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { showModelPicker = false }) { Text("取消") } },
+            confirmButton = {
+                TextButton(onClick = { showModelPicker = false; onOpenSettings() }) { Text("管理模型") }
+            },
+            dismissButton = { TextButton(onClick = { showModelPicker = false }) { Text("取消") } },
         )
     }
 
@@ -792,6 +837,9 @@ private fun ChatContent(
 @Composable
 private fun EmptyChat(
     compact: Boolean,
+    modelBrand: ModelBrand,
+    modelLabel: String,
+    onSwitchModel: () -> Unit,
     suggestions: List<String>,
     suggestionsLoading: Boolean,
     onSuggestion: (String) -> Unit,
@@ -806,11 +854,21 @@ private fun EmptyChat(
     LaunchedEffect(Unit) { onEnsureSuggestions() }
     var showInfo by remember { mutableStateOf(false) }
     val appStyle = LocalAppStyle.current
-    Column(
-        modifier = modifier.padding(horizontal = 24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
+    Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+        // 首页大图标自动识别当前模型品牌；切换模型后随之更新。
+        ModelBrandBadge(
+            brand = modelBrand,
+            size = if (compact) 64.dp else 76.dp,
+            contentDescription = modelBrand.displayName,
+        )
+        Spacer(Modifier.height(18.dp))
         Text(
             appStyle.welcomeTitle,
             style = MaterialTheme.typography.headlineSmall.copy(
@@ -850,6 +908,53 @@ private fun EmptyChat(
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f)),
+            modifier = Modifier
+                .widthIn(max = 400.dp)
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .clickable(onClick = onSwitchModel),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ModelBrandBadge(modelBrand, size = 36.dp, contentDescription = null)
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "当前模型 · ${modelBrand.displayName}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        modelLabel.ifBlank { "未配置模型" },
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "切换",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Icon(
+                    Icons.Rounded.ChevronRight,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.primary,
+                )
             }
         }
         if (showInfo) {
@@ -918,6 +1023,7 @@ private fun EmptyChat(
                 Spacer(Modifier.width(6.dp))
                 Text("换一批", style = MaterialTheme.typography.labelMedium)
             }
+        }
         }
     }
 }

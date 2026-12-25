@@ -587,7 +587,7 @@ fun SettingsScreen(
 
                 SettingsSection(
                     title = "关于",
-                    description = "当前版本 v1.12.1 · 开源地址 github.com/hailuo2456/LanYan",
+                    description = "当前版本 v1.13.0 · 开源地址 github.com/hailuo2456/LanYan",
                 ) {
                     OutlinedButton(
                         onClick = onCheckUpdate,
