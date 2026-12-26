@@ -24,6 +24,7 @@ import com.lanyan.chat.data.repository.ChatRepository
 import com.lanyan.chat.data.update.UpdateChecker
 import com.lanyan.chat.domain.SuggestionEngine
 import com.lanyan.chat.domain.SummaryGenerationProgress
+import com.lanyan.chat.domain.AttachmentReader
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -396,11 +397,12 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 val index = all.indexOfFirst { it.id == messageId }
                 if (index < 0) return@launch
                 val target = all[index]
-                // 编辑会把这条消息的旧正文/旧自动附件替换掉，先清理可能残留的溢出内容
+                // 先把新正文落盘成附件（超长时）。必须放在删除旧溢出/旧附件之前：
+                // 否则存储空间不足等 IO 异常会让原始长正文永久丢失。
+                val (messageText, attachmentPaths) = packLongMessageText(text, target.attachmentPaths)
+                // 新附件写成功后再清理旧的溢出内容和后续消息的溢出数据
                 container.chatRepository.deleteMessageOverflow(messageId)
                 container.chatRepository.deleteMessageOverflowAfter(conversationId, target.createdAt, target.id)
-                // 超长正文转成附件；短文本则保持原样
-                val (messageText, attachmentPaths) = packLongMessageText(text, target.attachmentPaths)
                 val edited = target.copy(
                     content = messageText,
                     errorText = null,
@@ -742,6 +744,8 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         val state = _uiState.value
         if (state.messages.size >= state.totalMessageCount) return
         if (id != state.currentConversationId) return
+        // 防止一直点「加载更早」把几千行塞进同一个窗口（内存与重组开销都会失控）。
+        if (state.messages.size >= MAX_LOADED_MESSAGES) return
         messageWindow.update { it + ChatRepository.PAGE_SIZE }
     }
 
@@ -1073,17 +1077,48 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
             append("。请始终以「").append(member.title).append("」的身份发言，保持自己的风格，")
             append("不要替其他成员说话，也不要复述群聊规则。回答尽量简洁。")
         }
-        val turns = history
-            .filter { it.status == DeliveryStatus.COMPLETE && (it.content.isNotBlank() || it.imagePaths.isNotBlank()) }
-            .takeLast(settings.contextMessages)
-            .map { message ->
-                if (message.role == MessageRole.USER) {
-                    PromptMessage(MessageRole.USER, message.content.ifBlank { "（用户发送了图片）" })
-                } else {
-                    val speaker = message.senderName?.takeIf { it.isNotBlank() } ?: "成员"
-                    PromptMessage(MessageRole.ASSISTANT, "【$speaker】${message.content}")
-                }
+        val recent = history
+            .filter {
+                it.status == DeliveryStatus.COMPLETE &&
+                    (it.content.isNotBlank() || it.imagePaths.isNotBlank() || it.attachmentPaths.isNotBlank())
             }
+            .takeLast(settings.contextMessages)
+        // 群组之前完全丢弃图片与附件：images 没传、附件消息又被 filter 剔掉。
+        val reader = AttachmentReader()
+        val expandedAttachments = arrayOfNulls<String>(recent.size)
+        var attachmentBudget = GROUP_ATTACHMENT_BUDGET
+        for (index in recent.indices.reversed()) {
+            val message = recent[index]
+            if (message.attachmentPaths.isBlank() || attachmentBudget <= 0) continue
+            val text = reader.expand(message.attachmentPaths, attachmentBudget)
+            if (text.isNotBlank()) {
+                expandedAttachments[index] = text
+                attachmentBudget -= text.length
+            }
+        }
+        val turns = recent.mapIndexed { index, message ->
+            val attachmentText = expandedAttachments[index].orEmpty()
+            if (message.role == MessageRole.USER) {
+                val base = message.content.ifBlank {
+                    when {
+                        message.imagePaths.isNotBlank() -> "（用户发送了图片）"
+                        message.attachmentPaths.isNotBlank() -> "（用户发送了附件）"
+                        else -> ""
+                    }
+                }
+                PromptMessage(
+                    MessageRole.USER,
+                    content = if (attachmentText.isBlank()) base else base + "\n\n" + attachmentText,
+                    images = message.imagePaths.split('\n').filter { it.isNotBlank() },
+                    attachmentNames = message.attachmentPaths.split('\n')
+                        .filter { it.isNotBlank() }
+                        .map { java.io.File(it).name },
+                )
+            } else {
+                val speaker = message.senderName?.takeIf { it.isNotBlank() } ?: "成员"
+                PromptMessage(MessageRole.ASSISTANT, "【$speaker】${message.content}")
+            }
+        }
         return listOf(PromptMessage(MessageRole.SYSTEM, system)) + turns
     }
 
@@ -1437,6 +1472,12 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
          * 界面跟手，生成速度不受影响（模型侧仍在流式接收）。
          */
         const val STREAM_UI_INTERVAL_MS = 64L
+
+        /** 界面最多一次性保留的消息条数；更早的内容仍可通过导出查看。 */
+        const val MAX_LOADED_MESSAGES = 600
+
+        /** 群组发言时所有附件正文的总预算（字符）。 */
+        const val GROUP_ATTACHMENT_BUDGET = 40_000
 
         /** 输出被 max_tokens 截断时给用户的提示。 */
         const val TRUNCATION_HINT =

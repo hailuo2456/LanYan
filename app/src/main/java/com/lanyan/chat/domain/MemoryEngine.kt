@@ -55,10 +55,20 @@ class MemoryEngine(
             append(basePrompt.ifBlank { "你是一位乐于助人的 AI 助手。" })
             if (conversation.outlinePrompt.isNotBlank()) {
                 if (conversation.summary.isNotBlank()) {
-                    append("\n\n").append(buildOutlineContextPrompt(conversation.summary))
+                    // markSummaryStale() 会把 summarizedMessageCount 归零但保留旧大纲；
+                    // 这期间它是「修改前」的记录，不能再说成权威完整记录。
+                    val stale = conversation.summarizedMessageCount == 0
+                    append("\n\n").append(buildOutlineContextPrompt(conversation.summary, stale = stale))
                 }
             } else if (conversation.summary.isNotBlank()) {
-                append("\n\n当前会话较早内容的摘要：\n").append(conversation.summary)
+                val stale = conversation.summarizedMessageCount == 0
+                append(
+                    if (stale) {
+                        "\n\n以下是修改消息前生成的旧摘要（可能已过期，仅供参考；与最近消息冲突时以最近消息为准）：\n"
+                    } else {
+                        "\n\n当前会话较早内容的摘要：\n"
+                    },
+                ).append(conversation.summary)
             }
         }
 
@@ -72,20 +82,26 @@ class MemoryEngine(
         // 最近的原文必须完整保留。
         val recent = usable.takeLast(settings.contextMessages.coerceAtLeast(1))
 
-        // 附件与图片不比正文更该被裁掉：只要消息还在上下文窗口里，就展开它的内容。
-        // 早先只给「最新一条用户消息」展开，导致用户换个话题后，之前上传的文件
-        // 就彻底读不到了 —— 而摘要又会把这条消息折叠掉，文件内容再也找不回来。
-        // 现在改为：窗口内的附件消息都展开，但用一个总预算约束，避免历史文件反复吃满上下文。
+        // 附件预算从最新消息往回分配：旧附件再大也不能把用户刚上传的文件挤掉。
+        // 之前按时间正序扣预算，一个 80k 的历史附件就会把额度吃干，新附件完全不展开。
+        val expandedAttachments = arrayOfNulls<String>(recent.size)
         var remainingAttachmentBudget = ATTACHMENT_CHAR_BUDGET
-
-        val history = recent.map { message ->
-            val hasImages = message.imagePaths.isNotBlank()
-            val attachmentText = if (message.attachmentPaths.isNotBlank() && remainingAttachmentBudget > 0) {
-                attachmentReader.expand(message.attachmentPaths, remainingAttachmentBudget)
-                    .also { remainingAttachmentBudget -= it.length }
-            } else {
-                ""
+        for (index in recent.indices.reversed()) {
+            val message = recent[index]
+            if (message.attachmentPaths.isBlank() || remainingAttachmentBudget <= 0) continue
+            val expanded = attachmentReader.expand(message.attachmentPaths, remainingAttachmentBudget)
+            if (expanded.isNotBlank()) {
+                expandedAttachments[index] = expanded
+                remainingAttachmentBudget -= expanded.length
             }
+        }
+
+        val history = recent.mapIndexed { index, message ->
+            val hasImages = message.imagePaths.isNotBlank()
+            val attachmentNames = message.attachmentPaths.split('\n')
+                .filter { it.isNotBlank() }
+                .map { java.io.File(it).name }
+            val attachmentText = expandedAttachments[index].orEmpty()
             val baseContent = message.content.ifBlank {
                 when {
                     hasImages -> "（用户发送了图片）"
@@ -96,13 +112,15 @@ class MemoryEngine(
             PromptMessage(
                 role = message.role,
                 content = when {
-                    attachmentText.isBlank() -> baseContent
-                    else -> baseContent + "\n\n" + attachmentText
+                    attachmentText.isNotBlank() -> baseContent + "\n\n" + attachmentText
+                    // 预算用完时至少保留文件名占位，让模型知道「有这个附件但没展开」，
+                    // 而不是完全看不到这个文件。
+                    attachmentNames.isNotEmpty() -> baseContent +
+                        "\n\n【附件未展开：${attachmentNames.joinToString("、")}】"
+                    else -> baseContent
                 },
                 images = message.imagePaths.split('\n').filter { it.isNotBlank() },
-                attachmentNames = message.attachmentPaths.split('\n')
-                    .filter { it.isNotBlank() }
-                    .map { java.io.File(it).name },
+                attachmentNames = attachmentNames,
             )
         }.toMutableList()
 

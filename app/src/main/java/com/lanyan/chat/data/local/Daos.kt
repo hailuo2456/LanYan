@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface ConversationDao {
+    @Transaction
     @Query("SELECT * FROM conversations ORDER BY updatedAt DESC")
     fun observeAll(): Flow<List<ConversationEntity>>
 
@@ -65,6 +66,7 @@ interface MessageDao {
     suspend fun getForConversation(conversationId: String): List<MessageEntity>
 
     /** 最近 [limit] 条消息（倒序返回，调用方再反转成时间正序）。界面窗口与上下文都用它。 */
+    @Transaction
     @Query(
         "SELECT * FROM messages WHERE conversationId = :conversationId " +
             "ORDER BY createdAt DESC, id DESC LIMIT :limit",

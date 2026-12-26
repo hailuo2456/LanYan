@@ -206,6 +206,27 @@ class MemoryConsolidatorTest {
         assertEquals(8, conversationDao.get("c1")!!.summarizedMessageCount)
     }
 
+    /** 带图片的消息不能让后续摘要永久停住（旧 pin 逻辑的回归测试）。 */
+    @Test
+    fun `image message does not freeze summarization`() = runTest {
+        conversation("c1")
+        repeat(12) { index ->
+            val message = if (index == 4) {
+                turn("c1", index).copy(imagePaths = "/tmp/pic.jpg")
+            } else {
+                turn("c1", index)
+            }
+            messageDao.upsert(message)
+        }
+
+        assertTrue(consolidator.summarizeIfNeeded("c1", ApiSettings()))
+        assertEquals(8, conversationDao.get("c1")!!.summarizedMessageCount)
+
+        repeat(12) { index -> messageDao.upsert(turn("c1", 100 + index)) }
+        assertTrue("带图消息之后的摘要必须能继续推进", consolidator.summarizeIfNeeded("c1", ApiSettings()))
+        assertEquals(20, conversationDao.get("c1")!!.summarizedMessageCount)
+    }
+
     private suspend fun conversation(id: String) = com.lanyan.chat.data.local.ConversationEntity(
         id = id,
         title = "测试会话",

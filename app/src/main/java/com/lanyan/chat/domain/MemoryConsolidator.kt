@@ -109,25 +109,17 @@ class MemoryConsolidator(
         val messages = chatRepository.currentMessages(conversationId).countableForContext()
         // 对话轮数超过阈值后由大纲机制接管，不再走普通摘要，避免两套机制互相覆盖
         if (messages.count { it.role == MessageRole.USER } > OUTLINE_ROUND_THRESHOLD) return false
-        val existing = if (fromScratch) {
-            0
-        } else {
-            messages
-                .take(conversation?.summarizedMessageCount ?: 0)
-                .count { it.content.isNotBlank() || it.imagePaths.isNotBlank() }
-        }
+        // summarizedMessageCount 是 messages 列表里的下标，不是「有文字的消息条数」。
+        // 之前用 count 重新数一遍，遇到只有附件/图片的消息会少算，导致重复摘要同一段。
+        val existing = if (fromScratch) 0 else (conversation?.summarizedMessageCount ?: 0).coerceIn(0, messages.size)
         if (!force && (messages.size - existing < SUMMARY_INTERVAL || messages.size <= KEEP_RECENT)) return false
         if (messages.size <= KEEP_RECENT) return false
 
-        // 带附件/图片的消息不能进摘要：它们的价值在完整正文，压成 350 字摘要等于丢弃，
-        // 而摘要完成后这些消息会从上下文消失，模型就再也读不到文件内容。
-        // 因此只在「不越过最后一轮附件消息」的范围内折叠。
-        val lastPinnedIndex = messages.indexOfLast { it.isPinnedByContent() }
-        var end = messages.size - KEEP_RECENT
-        if (lastPinnedIndex >= 0 && lastPinnedIndex >= existing) {
-            // 留出该消息，避免把它卷进摘要
-            end = minOf(end, lastPinnedIndex)
-        }
+        // 不再因为「最后一条带图/附件的消息」把 end 钉死。
+        // 旧逻辑下摘要推进到那条消息后，下一轮 end <= existing 恒成立 → 摘要永久停止更新。
+        // v1.14 起 MemoryEngine 始终保留最近 contextMessages 条原文、不再按摘要条数丢弃，
+        // 所以这里可以让摘要正常向前推进。
+        val end = messages.size - KEEP_RECENT
         if (end <= existing) return false
 
         val toSummarize = messages.take(end).drop(existing)
@@ -363,7 +355,21 @@ class MemoryConsolidator(
             ),
         )
         val merged = mergeOutlines(settings, successes)
-        return if (warning != null) "$merged\n\n> 注：$warning。" else merged
+        return if (warning != null) appendWarningWithinLimit(merged, warning) else merged
+    }
+
+    /**
+     * 把「N 段失败」警告拼在大纲末尾，并保证总长度不超过 summary 上限。
+     * 之前直接拼在末尾，随后 repository 的 clampSummary 从尾部截断，恰好把警告整段切掉。
+     */
+    private fun appendWarningWithinLimit(outline: String, warning: String): String {
+        val suffix = "\n\n> 注：$warning。"
+        val max = com.lanyan.chat.data.local.LongMessageText.MAX_SUMMARY_CHARS
+        val budget = (max - suffix.length).coerceAtLeast(0)
+        if (outline.length <= budget) return outline + suffix
+        val marker = "\n…（大纲过长，已截断）"
+        val bodyBudget = (budget - marker.length).coerceAtLeast(0)
+        return outline.take(bodyBudget) + marker + suffix
     }
 
     /**
@@ -389,8 +395,9 @@ class MemoryConsolidator(
             if (batches.size >= current.size) {
                 // 单个片段就超过上限，无法再合并，直接拼接；限制长度，避免把超大文本写进会话摘要
                 val joined = current.joinToString("\n\n")
+                val note = "\n\n> 注：大纲过长，已截断。"
                 return if (joined.length > MAX_OUTLINE_FALLBACK_CHARS) {
-                    joined.take(MAX_OUTLINE_FALLBACK_CHARS) + "\n\n> 注：大纲过长，已截断。"
+                    joined.take((MAX_OUTLINE_FALLBACK_CHARS - note.length).coerceAtLeast(0)) + note
                 } else {
                     joined
                 }
@@ -473,10 +480,6 @@ class MemoryConsolidator(
      */
     private fun List<MessageEntity>.countableForContext(): List<MessageEntity> =
         filter { it.status != DeliveryStatus.ERROR && (it.content.isNotBlank() || it.imagePaths.isNotBlank() || it.attachmentPaths.isNotBlank()) }
-
-    /** 正文无法被摘要无损压缩的消息：带附件或图片。 */
-    private fun MessageEntity.isPinnedByContent(): Boolean =
-        attachmentPaths.isNotBlank() || imagePaths.isNotBlank()
 
     private fun extract(text: String, conversationId: String): List<MemoryEntity> {
         val now = System.currentTimeMillis()

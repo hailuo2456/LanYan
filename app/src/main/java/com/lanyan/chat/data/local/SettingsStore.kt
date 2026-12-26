@@ -17,7 +17,9 @@ import com.lanyan.chat.data.model.ReasoningEffort
 import com.lanyan.chat.data.model.ReasoningStyle
 import com.lanyan.chat.data.model.ThemeMode
 import com.lanyan.chat.data.model.ThemeStyle
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
@@ -74,7 +76,7 @@ class SettingsStore(private val context: Context) {
                 id = stored.id,
                 slot = stored.slot,
                 baseUrl = stored.baseUrl,
-                apiKey = securePreferences.getString(profileKey(stored.id), "").orEmpty(),
+                apiKey = secureString(profileKey(stored.id)),
                 modelName = stored.modelName,
                 reasoningEffort = stored.reasoningEffort
                     ?.let { raw -> ReasoningEffort.entries.firstOrNull { it.name == raw } }
@@ -86,7 +88,7 @@ class SettingsStore(private val context: Context) {
         }
         ApiSettings(
             baseUrl = values[Keys.BASE_URL] ?: ApiSettings().baseUrl,
-            apiKey = securePreferences.getString(Keys.API_KEY_SECURE, "").orEmpty(),
+            apiKey = secureString(Keys.API_KEY_SECURE),
             model = values[Keys.MODEL] ?: ApiSettings().model,
             systemPrompt = values[Keys.SYSTEM_PROMPT] ?: ApiSettings().systemPrompt,
             temperature = values[Keys.TEMPERATURE] ?: ApiSettings().temperature,
@@ -109,7 +111,14 @@ class SettingsStore(private val context: Context) {
             groupModeEnabled = values[Keys.GROUP_MODE] ?: false,
             suggestionsEnabled = values[Keys.SUGGESTIONS_ENABLED] ?: true,
         )
-    }
+    }.flowOn(Dispatchers.IO)
+
+    /**
+     * EncryptedSharedPreferences 首次访问要做磁盘 IO + AES 解密，不能在主线程做；
+     * 另外 keystore 损坏（OTA、密钥库异常）时降级成空 key，而不是让设置 Flow 直接崩溃。
+     */
+    private fun secureString(key: String): String =
+        runCatching { securePreferences.getString(key, "").orEmpty() }.getOrDefault("")
 
     val avatars: Flow<AvatarSettings> = context.settingsDataStore.data.map { values ->
         AvatarSettings(

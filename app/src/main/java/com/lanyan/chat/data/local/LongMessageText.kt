@@ -25,10 +25,16 @@ object LongMessageText {
     const val MAX_SUMMARY_CHARS = 8_000
 
     /** 注入系统提示词的大纲上下文存在 conversations.outlinePrompt 里的上限。 */
-    const val MAX_OUTLINE_PROMPT_CHARS = 6_000
+    const val MAX_OUTLINE_PROMPT_CHARS = 9_000
 
     /** 只有转录文件写失败时才退回数据库，这时截断到这个长度。 */
     const val MAX_TRANSCRIPT_DB_CHARS = 4_000
+
+    /** 会话级系统提示词的数据库上限，避免超长提示词撑大会话列表查询。 */
+    const val MAX_SYSTEM_PROMPT_CHARS = 20_000
+
+    /** 会话标题长度上限。 */
+    const val MAX_TITLE_CHARS = 200
 
     const val NOTE_TRANSFERRING = "…（内容过长，正在转为附件）"
     const val NOTE_SAVED = "…（内容过长，完整内容已保存为附件）"

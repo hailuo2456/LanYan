@@ -85,4 +85,27 @@ class ChatRepositoryPagingTest {
         val stored = messageDao.get("m1")!!
         assertTrue(stored.reasoning.length <= com.lanyan.chat.data.local.LongMessageText.MAX_REASONING_CHARS + 40)
     }
+
+    /** 助手回复（updateMessage）同样要过正文上限，不能只拦用户输入。 */
+    @Test
+    fun `oversized assistant reply content is clamped when updating`() = runTest {
+        repository.saveMessage(
+            MessageEntity(
+                id = "m1",
+                conversationId = "c1",
+                role = MessageRole.ASSISTANT,
+                content = "",
+                status = DeliveryStatus.STREAMING,
+            ),
+        )
+        val huge = "回".repeat(com.lanyan.chat.data.local.LongMessageText.MAX_INLINE_CHARS + 5_000)
+
+        repository.updateMessage(messageDao.get("m1")!!.copy(content = huge, status = DeliveryStatus.COMPLETE))
+
+        val stored = messageDao.get("m1")!!
+        assertTrue(
+            "正文应被截到上限附近，实际 ${stored.content.length}",
+            stored.content.length <= com.lanyan.chat.data.local.LongMessageText.MAX_INLINE_CHARS + 40,
+        )
+    }
 }

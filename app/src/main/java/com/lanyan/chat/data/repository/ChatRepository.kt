@@ -2,9 +2,11 @@ package com.lanyan.chat.data.repository
 
 import com.lanyan.chat.data.local.ConversationDao
 import com.lanyan.chat.data.local.ConversationEntity
+import com.lanyan.chat.data.local.AttachmentStorage
 import com.lanyan.chat.data.local.LongMessageText
 import com.lanyan.chat.data.local.MessageDao
 import com.lanyan.chat.data.local.MessageEntity
+import com.lanyan.chat.data.local.MessageTextPacker
 import com.lanyan.chat.data.model.DeliveryStatus
 import com.lanyan.chat.data.model.MessageRole
 import kotlinx.coroutines.flow.Flow
@@ -13,6 +15,11 @@ import kotlinx.coroutines.flow.map
 class ChatRepository(
     private val conversationDao: ConversationDao,
     private val messageDao: MessageDao,
+    /**
+     * 用于把超长的助手回复/用户消息转成附件文件。
+     * 测试里可以不传：此时退化为截断，仍保证单行不超过 CursorWindow 上限。
+     */
+    private val attachmentStorage: AttachmentStorage? = null,
 ) {
     val conversations: Flow<List<ConversationEntity>> = conversationDao.observeAll()
 
@@ -98,13 +105,36 @@ class ChatRepository(
 
     suspend fun updateMessage(message: MessageEntity) = messageDao.update(message.clamped())
 
-    /** 思考过程只用于展示，写入前截断，避免单行过大撑爆 CursorWindow。 */
-    private fun MessageEntity.clamped(): MessageEntity =
-        if (reasoning.length <= LongMessageText.MAX_REASONING_CHARS) {
-            this
-        } else {
-            copy(reasoning = LongMessageText.clampReasoning(reasoning))
+    /**
+     * 所有消息写入的统一防线上限。
+     *
+     * 不只是用户消息：模型一次长回复同样可能几十万字符，之前只截了思考过程、
+     * 正文原样入库，CursorWindow 崩溃会原样回归。这里对正文也做上限：
+     * 有附件存储时转成附件文件（内容不丢），没有时退化为截断 + 提示。
+     */
+    private suspend fun MessageEntity.clamped(): MessageEntity {
+        var result = this
+        if (result.content.length > LongMessageText.MAX_INLINE_CHARS) {
+            val storage = attachmentStorage
+            result = if (storage != null) {
+                val (content, paths) = MessageTextPacker.pack(
+                    rawText = result.content,
+                    existingAttachmentPaths = result.attachmentPaths,
+                    attachmentStorage = storage,
+                    replaceAutoAttachments = false,
+                )
+                result.copy(content = content, attachmentPaths = paths)
+            } else {
+                result.copy(
+                    content = result.content.take(LongMessageText.MAX_INLINE_CHARS) + LongMessageText.NOTE_SAVED,
+                )
+            }
         }
+        if (result.reasoning.length > LongMessageText.MAX_REASONING_CHARS) {
+            result = result.copy(reasoning = LongMessageText.clampReasoning(result.reasoning))
+        }
+        return result
+    }
 
     suspend fun deleteMessage(message: MessageEntity) = messageDao.delete(message)
 
@@ -123,14 +153,18 @@ class ChatRepository(
         conversationDao.get(id)?.let { conversationDao.update(it.copy(updatedAt = System.currentTimeMillis())) }
     }
 
-    suspend fun renameConversation(id: String, title: String) = conversationDao.rename(id, title.trim())
+    suspend fun renameConversation(id: String, title: String) =
+        conversationDao.rename(id, title.trim().take(LongMessageText.MAX_TITLE_CHARS))
 
     suspend fun setConversationAiAvatar(id: String, path: String?) = conversationDao.setAiAvatar(id, path)
 
     suspend fun setConversationUserAvatar(id: String, path: String?) = conversationDao.setUserAvatar(id, path)
 
     suspend fun setConversationPrompt(id: String, prompt: String?) =
-        conversationDao.setPrompt(id, prompt?.takeIf { it.isNotBlank() })
+        conversationDao.setPrompt(
+            id,
+            prompt?.take(LongMessageText.MAX_SYSTEM_PROMPT_CHARS)?.takeIf { it.isNotBlank() },
+        )
 
     suspend fun countMessages(): Int = messageDao.countAll()
 

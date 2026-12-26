@@ -367,7 +367,9 @@ private fun ChatContent(
         autoFollow = false
         pauseAutoFollow()
 
-        val anchorIndex = state.messages.indexOfFirst { it.id == messageId }
+        // state.messages 的下标；列表顶部有「加载更早」条目时，LazyColumn 的下标要 +1。
+        val messageIndex = state.messages.indexOfFirst { it.id == messageId }
+        val anchorIndex = if (messageIndex >= 0) messageIndex + (if (hasOlderMessages) 1 else 0) else -1
         if (anchorIndex >= 0) {
             val anchorOffsetBefore = run {
                 val info = listState.layoutInfo

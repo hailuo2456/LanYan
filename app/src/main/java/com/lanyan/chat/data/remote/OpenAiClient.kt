@@ -216,7 +216,7 @@ class OpenAiClient(
     ): Request {
         require(settings.model.isNotBlank()) { "请先填写模型名称" }
         val payload = json.encodeToJsonElement(ChatRequest.serializer(), body)
-        val withReasoning = injectReasoning(payload, reasoning)
+        val withReasoning = injectReasoning(payload, clampReasoning(reasoning, body.maxTokens))
         val builder = Request.Builder()
             .url(ApiEndpoint.chatCompletions(settings.baseUrl))
             .header("Accept", "text/event-stream, application/json")
@@ -226,6 +226,19 @@ class OpenAiClient(
             builder.header("Authorization", "Bearer ${settings.apiKey.trim()}")
         }
         return builder.build()
+    }
+
+    /**
+     * Anthropic 的 thinking.budget_tokens 必须 >= 1024 且**小于** max_tokens，
+     * 否则服务端直接返回 400。用户把「最大输出 Token」设小、思考强度选高时就会撞上。
+     */
+    private fun clampReasoning(
+        plan: ReasoningParams.Plan,
+        maxTokens: Int,
+    ): ReasoningParams.Plan {
+        if (plan !is ReasoningParams.Plan.ThinkingBudget) return plan
+        val budget = minOf(plan.budgetTokens, maxTokens - 1)
+        return if (budget >= 1024) ReasoningParams.Plan.ThinkingBudget(budget) else ReasoningParams.Plan.None
     }
 
     /**

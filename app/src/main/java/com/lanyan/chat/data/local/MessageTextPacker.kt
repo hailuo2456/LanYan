@@ -21,14 +21,17 @@ object MessageTextPacker {
         } else {
             emptyList()
         }
-        auto.forEach { attachmentStorage.remove(it) }
         val kept = existing.filterNot { it in auto }
         if (rawText.length <= LongMessageText.MAX_INLINE_CHARS) {
+            // 不需要新文件：旧的自动附件（旧版本的长正文）可以安全删掉。
+            auto.forEach { attachmentStorage.remove(it) }
             return rawText to kept.joinToString("\n")
         }
         val fileName = "${LongMessageText.AUTO_ATTACHMENT_PREFIX}" +
             "${UUID.randomUUID().toString().take(8)}.txt"
+        // 先写新文件，成功后再删旧附件：写入失败时旧内容仍然完整。
         val saved = attachmentStorage.saveGeneratedText(fileName, rawText)
+        auto.forEach { attachmentStorage.remove(it) }
         return LongMessageText.preview(rawText) to (kept + saved.path).joinToString("\n")
     }
 

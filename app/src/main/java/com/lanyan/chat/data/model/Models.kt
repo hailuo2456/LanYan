@@ -43,6 +43,10 @@ data class ApiSettings(
             baseUrl = profile.baseUrl.ifBlank { baseUrl },
             apiKey = profile.apiKey,
             model = profile.modelName.ifBlank { model },
+            // reasoningPlan() 通过 resolveProfile() 取思考强度/风格；如果不把
+            // activeProfileId 指向本次使用的 profile，它会永远拿「当前激活」的那个，
+            // 会话绑定别的模型或群组逐成员切换时，会把 A 家的思考参数发给 B 家。
+            activeProfileId = profile.id,
         )
     }
 
