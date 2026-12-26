@@ -9,7 +9,7 @@
 ![Platform](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.0.21-7F52FF?logo=kotlin&logoColor=white)
 ![Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white)
-![Version](https://img.shields.io/badge/version-1.15.0-blue)
+![Version](https://img.shields.io/badge/version-1.16.0-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
 ---
@@ -19,7 +19,7 @@
 - **流式对话**：OpenAI 兼容接口，支持 DeepSeek / OpenAI / 通义兼容 / 本地 Ollama，SSE 实时输出、随时停止
 - **多模型**：最多配置 4 个模型，新对话首页显示当前模型卡片并可切换；对话开始后模型锁定，避免上下文串味
 - **后台任务跟随会话模型**：自动摘要、标题、长期记忆整理和自动/手动生成大纲，都使用该会话绑定的那个模型配置，不会错用设置页当前选中的模型
-- **模型品牌图标**：自动识别 DeepSeek、OpenAI、Claude、Gemini、Qwen（通义）、智谱 GLM、豆包、Kimi、文心、混元、Grok、Mistral、Llama、Ollama，首页大图标、顶栏和切换列表同步显示；不认识时用通用 AI 图标
+- **模型品牌图标**：自动识别 DeepSeek、OpenAI、Claude、Gemini、Qwen（通义）、智谱 GLM、豆包、Kimi、文心、混元、Grok、MiniMax、Mistral、Llama、Ollama，首页大图标、顶栏和切换列表同步显示；不认识时用通用 AI 图标
 - **思考型模型空正文兼容**：后台摘要/大纲不沿用思考强度；正文为空时自动把 `max_tokens` 加倍重试；测试连接改用流式请求并把输出额度从 16 提到 512
 - **DeepSeek chat-demo 界面**：侧栏、顶栏、消息气泡与输入框按官方 chat-demo 重做；保留提示词、头像、大纲、长期记忆等全部入口与设置
 - **长会话大纲**：对话超过 30 轮自动生成；24k 分块 3 路并发生成，失败分块跳过但不提前熔断。系统提示词注入「较早内容的完整记录」，并明确要求模型在涉及历史时先查记录；原文转录在页签里分页读取
@@ -31,6 +31,12 @@
 - **附件预算最新优先**：旧的历史附件不能再把 8 万字符预算吃干、挤掉刚上传的附件；预算用完时保留文件名占位
 - **思考参数跟随会话模型**：会话绑定哪个模型就用那个 profile 的思考强度/风格（之前会拿设置页当前激活的模型）；Anthropic thinking 预算自动压到 max_tokens 以内
 - **编辑后的旧大纲降级措辞**：修改消息后、后台重建完成前，旧摘要/大纲会标明「可能已过期，仅供参考」，与最近消息冲突时以最近消息为准；重建成功后恢复权威措辞
+- **更新包安全校验**：只允许 https + GitHub/githubusercontent 域名的下载链接（每一跳重定向都校验）；下载后检查 ZIP 魔数；安装前校验包名和签名证书与本机版本一致；没有 APK 资产的版本不再给出下载按钮
+- **云备份隐私**：聊天数据库、附件、聊天图片、原文转录、崩溃日志排除出 Android 云备份（`allowBackup` 只保留设置）；设备间直传仍保留完整数据，API Key 始终不参与备份
+- **流式响应更健壮**：兼容只发单个换行的 SSE 网关；流被提前掐断（没有 `[DONE]`/`finish_reason`）会明确报错而不是把半截回答当完整回复；用户点「停止生成」不再把消息标成错误
+- **归档更完整**：导出/导入保留思考过程、思考耗时、完整转录和大纲上下文；导出改分页读取；导入在事务里写入，附件用随机文件名不再撞名，复制失败会提示；同名文件的 ZIP 条目不再重复
+- **记忆更干净**：检索要求关键词有重叠才注入（不再每轮塞 5 条无关记忆并刷使用次数）；「我的名字是不是重点」这类句子不再被抓成姓名；维护任务按会话隔离，跨会话连发不再取消别会话的标题/摘要/记忆提取
+- **其它**：附件阅读单文件 3MB 上限防 OOM；上传超时提到 120 秒
 - **自动整理**：DeepSeek 分享导入、聊天归档导入后自动整理；修改消息时旧摘要/大纲保留到新内容生成成功
 - **主题风格**：内置澜言与 DeepSeek 风格，默认使用官方 demo 配色与布局；支持自定义配色、圆角、侧边栏与设置页风格（功能在所有主题下保持一致）
 - **思考强度**：可为支持推理的模型设置默认 / 低 / 中 / 高，自动适配各家不同的参数格式
@@ -58,9 +64,9 @@
 
 ## 🚀 下载与安装
 
-[![Download APK](https://img.shields.io/badge/下载-LanYan--1.15.0.apk-2ea44f?logo=android&logoColor=white)](https://github.com/hailuo2456/LanYan/releases/latest)
+[![Download APK](https://img.shields.io/badge/下载-LanYan--1.16.0.apk-2ea44f?logo=android&logoColor=white)](https://github.com/hailuo2456/LanYan/releases/latest)
 
-点击上方按钮前往 [Releases](https://github.com/hailuo2456/LanYan/releases) 下载最新的 `LanYan-1.15.0.apk`，源码压缩包也在同一页面提供。
+点击上方按钮前往 [Releases](https://github.com/hailuo2456/LanYan/releases) 下载最新的 `LanYan-1.16.0.apk`，源码压缩包也在同一页面提供。
 
 > 想体验旧版？见 [历史版本归档（1.0.0 – 1.4.0）](https://github.com/hailuo2456/LanYan/releases/tag/legacy-builds)（已废弃的液态玻璃 Beta 未收录）。
 
