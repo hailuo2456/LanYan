@@ -88,6 +88,7 @@ class MainActivity : ComponentActivity() {
                                 onEnsureSuggestions = mainViewModel::ensureSuggestions,
                                 onRefreshSuggestions = mainViewModel::refreshSuggestions,
                                 onDismissNotice = mainViewModel::dismissNotice,
+                                onLoadOlder = mainViewModel::loadOlderMessages,
                             )
                         }
                         composable("settings") {

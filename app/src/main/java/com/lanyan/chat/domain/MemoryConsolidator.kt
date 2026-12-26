@@ -538,11 +538,11 @@ class MemoryConsolidator(
          * 完整转录通常写文件；只有文件写入失败时才退回数据库，
          * 此时截断到这个长度以避免撑爆 CursorWindow（详见 buildTranscript 注释）。
          */
-        const val MAX_FALLBACK_DB_TRANSCRIPT_CHARS = 60_000
+        const val MAX_FALLBACK_DB_TRANSCRIPT_CHARS = com.lanyan.chat.data.local.LongMessageText.MAX_TRANSCRIPT_DB_CHARS
         /** 合并多段要点时单次请求的长度上限。 */
         const val MAX_MERGE_CHARS = 6_000
         /** 合并失败时直接拼接分块要点的最大长度，避免会话摘要过大。 */
-        const val MAX_OUTLINE_FALLBACK_CHARS = 30_000
+        const val MAX_OUTLINE_FALLBACK_CHARS = com.lanyan.chat.data.local.LongMessageText.MAX_SUMMARY_CHARS
         const val OUTLINE_SYSTEM_PROMPT =
             "你负责把一段很长的对话整理成结构化大纲。要求：\n" +
                 "1. 用中文输出，使用 Markdown 标题和列表；\n" +

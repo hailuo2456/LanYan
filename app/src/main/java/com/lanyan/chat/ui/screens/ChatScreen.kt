@@ -93,6 +93,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -166,6 +167,7 @@ fun ChatScreen(
     onEnsureSuggestions: () -> Unit,
     onRefreshSuggestions: () -> Unit,
     onDismissNotice: () -> Unit,
+    onLoadOlder: () -> Unit,
 ) {
     val appStyle = LocalAppStyle.current
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -204,6 +206,7 @@ fun ChatScreen(
                     onEditMessage = onEditMessage,
                     onToggleMemory = onToggleMemory,
                     onOpenSettings = onOpenSettings,
+                    onLoadOlder = onLoadOlder,
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                 )
             }
@@ -258,6 +261,7 @@ fun ChatScreen(
                     onEditMessage = onEditMessage,
                     onToggleMemory = onToggleMemory,
                     onOpenSettings = onOpenSettings,
+                    onLoadOlder = onLoadOlder,
                 )
             }
         }
@@ -283,6 +287,7 @@ private fun ChatContent(
     onEditMessage: (String, String) -> Unit,
     onToggleMemory: () -> Unit,
     onOpenSettings: () -> Unit,
+    onLoadOlder: () -> Unit,
     modifier: Modifier = Modifier,
     onMenu: () -> Unit = {},
 ) {
@@ -311,6 +316,9 @@ private fun ChatContent(
     }
     val snackbarHostState = remember { SnackbarHostState() }
     val listState = rememberLazyListState()
+    // 长会话顶部可能多一个「加载更早」条目，列表最后一项的下标要跟着偏移。
+    val hasOlderMessages = state.totalMessageCount > state.messages.size
+    val lastItemIndex = state.messages.size - 1 + if (hasOlderMessages) 1 else 0
     val coroutineScope = rememberCoroutineScope()
     var autoFollow by remember { mutableStateOf(true) }
     // ↓ 回到底部时正在播放滚动动画，避免流式输出的瞬时滚动打断动画
@@ -388,7 +396,7 @@ private fun ChatContent(
             imeWasVisible = true
             // 键盘弹出时，如果用户正停留在底部，让最后一条内容贴在输入框上方
             if (autoFollow && state.messages.isNotEmpty()) {
-                listState.scrollToItem(state.messages.lastIndex, Int.MAX_VALUE)
+                listState.scrollToItem(lastItemIndex, Int.MAX_VALUE)
             }
         } else if (imeWasVisible) {
             // 键盘收起时释放输入框焦点，避免蓝色聚焦描边一直亮着
@@ -426,19 +434,30 @@ private fun ChatContent(
             onDismissNotice()
         }
     }
-    LaunchedEffect(state.messages.size) {
+    // 记录上一帧的窗口末尾与条数，用来区分「新消息追加」和「加载更早的消息」。
+    var previousLastId by remember { mutableStateOf<String?>(null) }
+    var previousSize by remember { mutableIntStateOf(0) }
+    LaunchedEffect(state.messages.size, state.currentConversationId) {
+        val lastId = state.messages.lastOrNull()?.id
+        // 末尾没变而条数变多，说明是「加载更早」把历史顶了进来：
+        // 这时必须保持用户正在看的位置，不能把视线拽回底部。
+        val prependedOlder = lastId != null && lastId == previousLastId && state.messages.size > previousSize
+        previousLastId = lastId
+        previousSize = state.messages.size
         // 用户刚展开/收起折叠块时，消息数量没变但高度变了；
         // 这里若强行滚到底部，就会把用户正看的内容顶走。
-        if (state.messages.isNotEmpty() && System.currentTimeMillis() >= suppressAutoFollowUntil) {
+        if (!prependedOlder && state.messages.isNotEmpty() &&
+            System.currentTimeMillis() >= suppressAutoFollowUntil
+        ) {
             autoFollow = true
-            listState.scrollToItem(state.messages.lastIndex, Int.MAX_VALUE)
+            listState.scrollToItem(lastItemIndex, Int.MAX_VALUE)
         }
     }
     LaunchedEffect(state.messages.lastOrNull()?.content?.length) {
         if (autoFollow && !smoothScrolling && state.messages.isNotEmpty() &&
             System.currentTimeMillis() >= suppressAutoFollowUntil
         ) {
-            listState.scrollToItem(state.messages.lastIndex, Int.MAX_VALUE)
+            listState.scrollToItem(lastItemIndex, Int.MAX_VALUE)
         }
     }
 
@@ -649,6 +668,19 @@ private fun ChatContent(
                     ),
                     verticalArrangement = Arrangement.spacedBy(18.dp),
                 ) {
+                    // 长会话只加载最近一段窗口；更早的消息按页追加，避免一次性读出几千行。
+                    if (state.totalMessageCount > state.messages.size) {
+                        item(key = "load-older") {
+                            Box(
+                                modifier = Modifier.fillMaxWidth(),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                TextButton(onClick = onLoadOlder) {
+                                    Text("加载更早的消息（还有 ${state.totalMessageCount - state.messages.size} 条）")
+                                }
+                            }
+                        }
+                    }
                     items(state.messages, key = { it.id }) { message ->
                         val sender = message.senderConversationId
                             ?.let { id -> state.conversations.firstOrNull { it.id == id } }
@@ -694,7 +726,7 @@ private fun ChatContent(
                                 autoFollow = true
                                 smoothScrolling = true
                                 try {
-                                    val lastIndex = state.messages.lastIndex
+                                    val lastIndex = lastItemIndex
                                     // 先平滑滚到最后一条，再把剩余距离补完，让整屏都是滚动动画
                                     listState.animateScrollToItem(lastIndex)
                                     val info = listState.layoutInfo
@@ -1161,7 +1193,23 @@ private fun MessageItem(
                         )
                     }
                 } else if (message.content.isNotBlank()) {
-                    MessageContent(message.content)
+                    if (message.status == DeliveryStatus.STREAMING) {
+                        // 流式过程中先按纯文本渲染：Markdown 解析与排版很重，
+                        // 每个 token 都重新解析整段内容会让界面先卡住、再把内容一起吐出来。
+                        // 生成结束后再切换成完整的 Markdown 渲染。
+                        SelectionContainer {
+                            Text(
+                                text = message.content,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontSize = 16.sp,
+                                lineHeight = 28.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    } else {
+                        MessageContent(message.content)
+                    }
                 }
                 if (message.status == DeliveryStatus.STREAMING && message.content.isNotBlank()) {
                     Text("▍", color = MaterialTheme.colorScheme.primary)

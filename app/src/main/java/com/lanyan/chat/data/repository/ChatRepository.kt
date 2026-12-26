@@ -2,11 +2,13 @@ package com.lanyan.chat.data.repository
 
 import com.lanyan.chat.data.local.ConversationDao
 import com.lanyan.chat.data.local.ConversationEntity
+import com.lanyan.chat.data.local.LongMessageText
 import com.lanyan.chat.data.local.MessageDao
 import com.lanyan.chat.data.local.MessageEntity
 import com.lanyan.chat.data.model.DeliveryStatus
 import com.lanyan.chat.data.model.MessageRole
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 
 class ChatRepository(
     private val conversationDao: ConversationDao,
@@ -14,11 +16,58 @@ class ChatRepository(
 ) {
     val conversations: Flow<List<ConversationEntity>> = conversationDao.observeAll()
 
-    fun messages(conversationId: String): Flow<List<MessageEntity>> =
-        messageDao.observeForConversation(conversationId)
+    /**
+     * 界面消息窗口：只订阅最近 [limit] 条，避免长会话一次性把几千行读进内存。
+     * DAO 按时间倒序返回，这里反转成时间正序再交给界面。
+     */
+    fun messages(conversationId: String, limit: Int = DEFAULT_WINDOW): Flow<List<MessageEntity>> =
+        messageDao.observeRecentForConversation(conversationId, limit.coerceAtLeast(1))
+            .map { it.asReversed() }
 
+    fun messageCount(conversationId: String): Flow<Int> = messageDao.observeCountForConversation(conversationId)
+
+    suspend fun countMessages(conversationId: String): Int = messageDao.countForConversation(conversationId)
+
+    /** 最近 [limit] 条（时间正序），用于组装上下文与首屏。 */
+    suspend fun recentMessages(conversationId: String, limit: Int): List<MessageEntity> =
+        messageDao.getRecentForConversation(conversationId, limit.coerceAtLeast(1)).asReversed()
+
+    /** 关键集分页：取 (createdAt, id) 之前的 [limit] 条（时间正序）。 */
+    suspend fun messagesBefore(
+        conversationId: String,
+        createdAt: Long,
+        messageId: String,
+        limit: Int,
+    ): List<MessageEntity> =
+        messageDao.getBefore(conversationId, createdAt, messageId, limit.coerceAtLeast(1)).asReversed()
+
+    /**
+     * 全量读取（后台任务用）。
+     *
+     * 不再用一条 `SELECT *` 读整段对话：那会让结果集超出 CursorWindow，
+     * Android 分多次填充窗口时若数据库被并发修改就会崩溃。这里按页读取，
+     * 每页都是一次小查询并立刻物化成列表，窗口不会跨页存活。
+     */
     suspend fun currentMessages(conversationId: String): List<MessageEntity> =
-        messageDao.getForConversation(conversationId)
+        loadAllMessages(conversationId)
+
+    private suspend fun loadAllMessages(conversationId: String): List<MessageEntity> {
+        val all = ArrayList<MessageEntity>()
+        var cursor: MessageEntity? = null
+        while (true) {
+            val page = if (cursor == null) {
+                messageDao.getRecentForConversation(conversationId, PAGE_SIZE)
+            } else {
+                messageDao.getBefore(conversationId, cursor.createdAt, cursor.id, PAGE_SIZE)
+            }
+            if (page.isEmpty()) break
+            all.addAll(page)
+            cursor = page.last()
+            if (page.size < PAGE_SIZE) break
+        }
+        all.reverse()
+        return all
+    }
 
     suspend fun getConversation(id: String): ConversationEntity? = conversationDao.get(id)
 
@@ -45,9 +94,17 @@ class ChatRepository(
     suspend fun setConversationModel(id: String, profileId: String?) =
         conversationDao.setModelProfile(id, profileId)
 
-    suspend fun saveMessage(message: MessageEntity) = messageDao.upsert(message)
+    suspend fun saveMessage(message: MessageEntity) = messageDao.upsert(message.clamped())
 
-    suspend fun updateMessage(message: MessageEntity) = messageDao.update(message)
+    suspend fun updateMessage(message: MessageEntity) = messageDao.update(message.clamped())
+
+    /** 思考过程只用于展示，写入前截断，避免单行过大撑爆 CursorWindow。 */
+    private fun MessageEntity.clamped(): MessageEntity =
+        if (reasoning.length <= LongMessageText.MAX_REASONING_CHARS) {
+            this
+        } else {
+            copy(reasoning = LongMessageText.clampReasoning(reasoning))
+        }
 
     suspend fun deleteMessage(message: MessageEntity) = messageDao.delete(message)
 
@@ -93,7 +150,12 @@ class ChatRepository(
 
     suspend fun updateSummary(id: String, summary: String, messageCount: Int) {
         conversationDao.get(id)?.let {
-            conversationDao.update(it.copy(summary = summary, summarizedMessageCount = messageCount))
+            conversationDao.update(
+                it.copy(
+                    summary = LongMessageText.clampSummary(summary),
+                    summarizedMessageCount = messageCount,
+                ),
+            )
         }
     }
 
@@ -108,9 +170,9 @@ class ChatRepository(
         conversationDao.get(id)?.let {
             conversationDao.update(
                 it.copy(
-                    summary = outline,
-                    transcript = transcript,
-                    outlinePrompt = outlinePrompt,
+                    summary = LongMessageText.clampSummary(outline),
+                    transcript = transcript.take(LongMessageText.MAX_TRANSCRIPT_DB_CHARS),
+                    outlinePrompt = outlinePrompt.take(LongMessageText.MAX_OUTLINE_PROMPT_CHARS),
                     summarizedMessageCount = messageCount,
                 ),
             )
@@ -122,7 +184,7 @@ class ChatRepository(
     /** 只更新注入提示词，不改大纲、转录与计数。 */
     suspend fun setOutlinePrompt(id: String, prompt: String) {
         conversationDao.get(id)?.let {
-            conversationDao.update(it.copy(outlinePrompt = prompt))
+            conversationDao.update(it.copy(outlinePrompt = prompt.take(LongMessageText.MAX_OUTLINE_PROMPT_CHARS)))
         }
     }
 
@@ -141,6 +203,12 @@ class ChatRepository(
     suspend fun clearStoredTranscript(id: String) = conversationDao.clearStoredTranscript(id)
 
     companion object {
+        /** 界面首屏窗口大小；更早的消息由用户点击「加载更早」按页追加。 */
+        const val DEFAULT_WINDOW = 60
+
+        /** 后台全量读取的分页大小。 */
+        const val PAGE_SIZE = 80
+
         fun userMessage(
             conversationId: String,
             content: String,

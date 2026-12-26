@@ -7,7 +7,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [ConversationEntity::class, MessageEntity::class, MessageOverflowEntity::class, MemoryEntity::class],
-    version = 10,
+    version = 11,
     exportSchema = true,
 )
 abstract class LanYanDatabase : RoomDatabase() {
@@ -106,6 +106,53 @@ abstract class LanYanDatabase : RoomDatabase() {
                 db.execSQL(
                     "UPDATE messages SET content = substr(content, 1, 500) || '${LongMessageText.NOTE_TRANSFERRING}' " +
                         "WHERE length(content) > ${LongMessageText.MAX_INLINE_CHARS}",
+                )
+            }
+        }
+
+        /**
+         * 进一步压小单行体积，并补上关键集分页需要的复合索引。
+         *
+         * 真机崩溃根因：结果集超出单个 CursorWindow 时 Android 会分多次填充窗口，
+         * 两次填充之间若发生写入（流式保存、删除、编辑），行数变化会让 Cursor
+         * 仍按旧行数索引而抛 IllegalStateException。v10 只把 >20 万字符的正文挪走，
+         * 单行仍可能高达几十万字符，几十条长消息一起查出来就会崩。
+         *
+         * 这里做三件事：
+         * 1. 正文上限从 20 万降到 4 万字符，超出的挪进 message_overflow（启动后转成附件文件，内容不丢）；
+         * 2. 思考过程、会话摘要/大纲、注入提示词、数据库里的兜底转录全部截断到安全长度；
+         * 3. 建立 (conversationId, createdAt, id) 索引，让分页读取走索引而不是全表扫描。
+         */
+        val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_messages_conversationId_createdAt_id` " +
+                        "ON `messages` (`conversationId`, `createdAt`, `id`)",
+                )
+                db.execSQL(
+                    "INSERT INTO message_overflow(messageId, content) " +
+                        "SELECT id, content FROM messages WHERE length(content) > ${LongMessageText.MAX_INLINE_CHARS} " +
+                        "AND id NOT IN (SELECT messageId FROM message_overflow)",
+                )
+                db.execSQL(
+                    "UPDATE messages SET content = substr(content, 1, 500) || '${LongMessageText.NOTE_TRANSFERRING}' " +
+                        "WHERE length(content) > ${LongMessageText.MAX_INLINE_CHARS}",
+                )
+                db.execSQL(
+                    "UPDATE messages SET reasoning = substr(reasoning, 1, ${LongMessageText.MAX_REASONING_CHARS}) " +
+                        "WHERE length(reasoning) > ${LongMessageText.MAX_REASONING_CHARS}",
+                )
+                db.execSQL(
+                    "UPDATE conversations SET summary = substr(summary, 1, ${LongMessageText.MAX_SUMMARY_CHARS}) " +
+                        "WHERE length(summary) > ${LongMessageText.MAX_SUMMARY_CHARS}",
+                )
+                db.execSQL(
+                    "UPDATE conversations SET transcript = substr(transcript, 1, ${LongMessageText.MAX_TRANSCRIPT_DB_CHARS}) " +
+                        "WHERE length(transcript) > ${LongMessageText.MAX_TRANSCRIPT_DB_CHARS}",
+                )
+                db.execSQL(
+                    "UPDATE conversations SET outlinePrompt = substr(outlinePrompt, 1, ${LongMessageText.MAX_OUTLINE_PROMPT_CHARS}) " +
+                        "WHERE length(outlinePrompt) > ${LongMessageText.MAX_OUTLINE_PROMPT_CHARS}",
                 )
             }
         }

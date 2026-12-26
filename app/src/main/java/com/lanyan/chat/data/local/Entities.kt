@@ -41,7 +41,13 @@ data class ConversationEntity(
             onDelete = ForeignKey.CASCADE,
         ),
     ],
-    indices = [Index("conversationId"), Index(value = ["conversationId", "createdAt"])],
+    indices = [
+        Index("conversationId"),
+        Index(value = ["conversationId", "createdAt"]),
+        // 关键集分页（ORDER BY createdAt DESC, id DESC + 游标条件）需要这个复合索引，
+        // 否则长会话翻页会退化成全表扫描。
+        Index(value = ["conversationId", "createdAt", "id"]),
+    ],
 )
 data class MessageEntity(
     @PrimaryKey val id: String = UUID.randomUUID().toString(),

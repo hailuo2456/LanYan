@@ -33,6 +33,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -43,6 +44,8 @@ import kotlinx.coroutines.withContext
 data class MainUiState(
     val conversations: List<ConversationEntity> = emptyList(),
     val messages: List<MessageEntity> = emptyList(),
+    /** 当前会话的消息总数；大于 messages.size 时说明还有更早的消息可以加载。 */
+    val totalMessageCount: Int = 0,
     val currentConversationId: String? = null,
     val sending: Boolean = false,
     val testingConnection: Boolean = false,
@@ -93,6 +96,12 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     private var suggestionsJob: Job? = null
     private var launchSuggestionRefreshDone = false
 
+    /**
+     * 界面消息窗口大小：只订阅最近这么多条，更早的由用户点「加载更早」按页追加。
+     * 长会话一次性加载几千条消息既会撑爆 CursorWindow，也会让列表滚动与重组变慢。
+     */
+    private val messageWindow = MutableStateFlow(ChatRepository.DEFAULT_WINDOW)
+
     init {
         viewModelScope.launch {
             // 老版本遗留的 max_tokens=2048 会导致长回答被截断，启动时迁移一次
@@ -118,10 +127,19 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
             }
         }
         viewModelScope.launch {
+            combine(currentConversationId, messageWindow) { id, window -> id to window }
+                .flatMapLatest { (id, window) ->
+                    if (id == null) flowOf(emptyList()) else container.chatRepository.messages(id, window)
+                }
+                .collect { messages ->
+                    _uiState.update { it.copy(messages = messages, currentConversationId = currentConversationId.value) }
+                }
+        }
+        viewModelScope.launch {
             currentConversationId.flatMapLatest { id ->
-                if (id == null) flowOf(emptyList()) else container.chatRepository.messages(id)
+                if (id == null) flowOf(0) else container.chatRepository.messageCount(id)
             }.collect { messages ->
-                _uiState.update { it.copy(messages = messages, currentConversationId = currentConversationId.value) }
+                _uiState.update { it.copy(totalMessageCount = messages) }
             }
         }
         viewModelScope.launch {
@@ -243,7 +261,11 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 val prompt = withContext(Dispatchers.IO) {
                     container.memoryEngine.prepare(
                         conversation = refreshedConversation,
-                        messages = container.chatRepository.currentMessages(conversation.id),
+                        // 只读上下文需要的最近窗口，不再把整段长会话全量读一遍。
+                        messages = container.chatRepository.recentMessages(
+                            conversation.id,
+                            maxOf(messageWindow.value, effectiveSettings.contextMessages + 20),
+                        ),
                         settings = effectiveSettings,
                     )
                 }
@@ -257,35 +279,30 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 var reasoningStartedAt = 0L
                 var reasoningMillis = 0L
                 var truncationWarning: String? = null
+                var lastUiPushAt = 0L
+                val pushStreaming: () -> Unit = {
+                    val now = System.currentTimeMillis()
+                    if (now - lastUiPushAt >= STREAM_UI_INTERVAL_MS) {
+                        lastUiPushAt = now
+                        val snapshot = assistant.copy(
+                            content = partial.toString(),
+                            reasoning = reasoningBuffer.toString(),
+                            reasoningMillis = if (reasoningStartedAt == 0L) 0L else now - reasoningStartedAt,
+                        )
+                        _uiState.update { state -> state.copy(messages = state.messages.replaceById(snapshot)) }
+                    }
+                }
                 val answer = container.modelGateway.streamChat(
                     effectiveSettings,
                     prompt.messages,
                     onDelta = { delta ->
                         partial.append(delta)
-                        val streaming = assistant.copy(content = partial.toString())
-                        _uiState.update { state ->
-                            state.copy(
-                                messages = state.messages.map { message ->
-                                    if (message.id == assistant.id) streaming else message
-                                },
-                            )
-                        }
+                        pushStreaming()
                     },
                     onReasoning = { delta ->
                         if (reasoningStartedAt == 0L) reasoningStartedAt = System.currentTimeMillis()
                         reasoningBuffer.append(delta)
-                        val snapshot = assistant.copy(
-                            content = partial.toString(),
-                            reasoning = reasoningBuffer.toString(),
-                            reasoningMillis = System.currentTimeMillis() - reasoningStartedAt,
-                        )
-                        _uiState.update { state ->
-                            state.copy(
-                                messages = state.messages.map { message ->
-                                    if (message.id == assistant.id) snapshot else message
-                                },
-                            )
-                        }
+                        pushStreaming()
                     },
                     onTruncatedNotice = {
                         truncationWarning = TRUNCATION_HINT
@@ -374,9 +391,8 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                     showNotice("群组对话暂不支持修改单条消息")
                     return@launch
                 }
-                // 优先复用界面已加载的消息，避免超长对话再全量读一份（内存翻倍）
-                val cached = _uiState.value.messages
-                val all = if (cached.isNotEmpty()) cached else container.chatRepository.currentMessages(conversationId)
+                // 界面只加载了最近一段窗口，编辑更早的消息时必须读全量（分页读取，不会撑爆 CursorWindow）。
+                val all = container.chatRepository.currentMessages(conversationId)
                 val index = all.indexOfFirst { it.id == messageId }
                 if (index < 0) return@launch
                 val target = all[index]
@@ -416,14 +432,10 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                         }
                     }
                     container.memoryEngine.prepare(
-                        // 这一次回复不用旧摘要/旧大纲（可能提到已修改或已删除的消息）；
-                        // 数据库里的内容保持不动，界面继续显示，等后台重建。
-                        conversation = conversation.copy(
-                            summary = "",
-                            summarizedMessageCount = 0,
-                            transcript = "",
-                            outlinePrompt = "",
-                        ),
+                        // 重新生成的第一条回复必须带上旧摘要/大纲：之前这里把它们清空，
+                        // 结果模型完全看不到较早的上下文，用户反馈「重新生成后第一句就忘事」。
+                        // 旧内容会一直保留到后台重建成功后再整体替换。
+                        conversation = conversation,
                         messages = remaining,
                         settings = effective,
                     )
@@ -438,35 +450,30 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 var reasoningStartedAt = 0L
                 var reasoningMillis = 0L
                 var truncationWarning: String? = null
+                var lastUiPushAt = 0L
+                val pushStreaming: () -> Unit = {
+                    val now = System.currentTimeMillis()
+                    if (now - lastUiPushAt >= STREAM_UI_INTERVAL_MS) {
+                        lastUiPushAt = now
+                        val snapshot = assistant.copy(
+                            content = partial.toString(),
+                            reasoning = reasoningBuffer.toString(),
+                            reasoningMillis = if (reasoningStartedAt == 0L) 0L else now - reasoningStartedAt,
+                        )
+                        _uiState.update { state -> state.copy(messages = state.messages.replaceById(snapshot)) }
+                    }
+                }
                 val answer = container.modelGateway.streamChat(
                     effective,
                     prompt.messages,
                     onDelta = { delta ->
                         partial.append(delta)
-                        val streaming = assistant.copy(content = partial.toString())
-                        _uiState.update { state ->
-                            state.copy(
-                                messages = state.messages.map { message ->
-                                    if (message.id == assistant.id) streaming else message
-                                },
-                            )
-                        }
+                        pushStreaming()
                     },
                     onReasoning = { delta ->
                         if (reasoningStartedAt == 0L) reasoningStartedAt = System.currentTimeMillis()
                         reasoningBuffer.append(delta)
-                        val snapshot = assistant.copy(
-                            content = partial.toString(),
-                            reasoning = reasoningBuffer.toString(),
-                            reasoningMillis = System.currentTimeMillis() - reasoningStartedAt,
-                        )
-                        _uiState.update { state ->
-                            state.copy(
-                                messages = state.messages.map { message ->
-                                    if (message.id == assistant.id) snapshot else message
-                                },
-                            )
-                        }
+                        pushStreaming()
                     },
                     onTruncatedNotice = {
                         truncationWarning = TRUNCATION_HINT
@@ -525,6 +532,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
 
     fun newConversation() {
         stopGeneration()
+        messageWindow.value = ChatRepository.DEFAULT_WINDOW
         val drafts = listOfNotNull(_uiState.value.draftAiAvatar, _uiState.value.draftUserAvatar)
         currentConversationId.value = null
         _uiState.update {
@@ -716,10 +724,25 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     fun selectConversation(id: String) {
         if (id == currentConversationId.value) return
         stopGeneration()
+        messageWindow.value = ChatRepository.DEFAULT_WINDOW
         currentConversationId.value = id
         _uiState.update { it.copy(currentConversationId = id, messages = emptyList()) }
         // 旧版导入的长会话没有触发过大纲维护；打开时补一次（短会话会自动跳过）。
         maybeGenerateOutlineOnOpen(id)
+    }
+
+    /**
+     * 加载更早的一页消息。
+     *
+     * 界面只订阅最近 [ChatRepository.DEFAULT_WINDOW] 条；长会话往上翻时按页扩大窗口，
+     * 这样既不会一次性读出几千行（CursorWindow 崩溃、内存翻倍），滚动也保持流畅。
+     */
+    fun loadOlderMessages() {
+        val id = currentConversationId.value ?: return
+        val state = _uiState.value
+        if (state.messages.size >= state.totalMessageCount) return
+        if (id != state.currentConversationId) return
+        messageWindow.update { it + ChatRepository.PAGE_SIZE }
     }
 
     private fun maybeGenerateOutlineOnOpen(conversationId: String) {
@@ -970,36 +993,31 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
             val partial = StringBuilder()
             val memberReasoning = StringBuilder()
             var memberReasoningStart = 0L
+            var lastUiPushAt = 0L
+            val pushStreaming: () -> Unit = {
+                val now = System.currentTimeMillis()
+                if (now - lastUiPushAt >= STREAM_UI_INTERVAL_MS) {
+                    lastUiPushAt = now
+                    val snapshot = assistant.copy(
+                        content = partial.toString(),
+                        reasoning = memberReasoning.toString(),
+                        reasoningMillis = if (memberReasoningStart == 0L) 0L else now - memberReasoningStart,
+                    )
+                    _uiState.update { state -> state.copy(messages = state.messages.replaceById(snapshot)) }
+                }
+            }
             try {
                 val answer = container.modelGateway.streamChat(
                     effective,
                     prompt,
                     onDelta = { delta ->
                         partial.append(delta)
-                        val streaming = assistant.copy(content = partial.toString())
-                        _uiState.update { state ->
-                            state.copy(
-                                messages = state.messages.map { message ->
-                                    if (message.id == assistant.id) streaming else message
-                                },
-                            )
-                        }
+                        pushStreaming()
                     },
                     onReasoning = { delta ->
                         if (memberReasoningStart == 0L) memberReasoningStart = System.currentTimeMillis()
                         memberReasoning.append(delta)
-                        val snapshot = assistant.copy(
-                            content = partial.toString(),
-                            reasoning = memberReasoning.toString(),
-                            reasoningMillis = System.currentTimeMillis() - memberReasoningStart,
-                        )
-                        _uiState.update { state ->
-                            state.copy(
-                                messages = state.messages.map { message ->
-                                    if (message.id == assistant.id) snapshot else message
-                                },
-                            )
-                        }
+                        pushStreaming()
                     },
                 )
                 container.chatRepository.updateMessage(
@@ -1411,6 +1429,15 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         const val MAX_IMAGES_PER_MESSAGE = 3
         const val MAX_ATTACHMENTS_PER_MESSAGE = 3
 
+        /**
+         * 流式输出推到界面的最小间隔。
+         *
+         * 之前每个 token 都整份复制消息列表并触发重组，长回复会堆出上百帧，
+         * 表现为「先卡住、然后思考和回复一起蹦出来」。合并成约 15 帧/秒后
+         * 界面跟手，生成速度不受影响（模型侧仍在流式接收）。
+         */
+        const val STREAM_UI_INTERVAL_MS = 64L
+
         /** 输出被 max_tokens 截断时给用户的提示。 */
         const val TRUNCATION_HINT =
             "输出已达「最大输出 Token」上限被截断，可在 设置 → 生成参数 调大后重新生成"
@@ -1420,4 +1447,13 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T = MainViewModel(container) as T
     }
+}
+
+/** 只替换一条消息：流式输出时避免每个 token 都整份复制列表。 */
+private fun List<MessageEntity>.replaceById(target: MessageEntity): List<MessageEntity> {
+    val index = indexOfFirst { it.id == target.id }
+    if (index < 0) return this
+    val copy = toMutableList()
+    copy[index] = target
+    return copy
 }

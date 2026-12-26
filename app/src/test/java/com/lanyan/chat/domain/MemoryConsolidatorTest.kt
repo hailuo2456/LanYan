@@ -195,12 +195,13 @@ class MemoryConsolidatorTest {
         )
 
         val contextTurns = prompt.messages.drop(1)
-        // 16 条有效消息中保留最近 4 条原文，加上新增的 6 条 = 10 条
+        // 上下文按「近期消息数」保留最近的有效原文：12 + 6 = 18 条，失败消息不进上下文
         assertEquals(
-            "上下文应保留 10 条有效消息（4 条近期原文 + 6 条新增），实际 ${contextTurns.size} 条",
-            10,
+            "上下文应保留 18 条有效消息（失败的 4 条不算），实际 ${contextTurns.size} 条",
+            18,
             contextTurns.size,
         )
+        assertFalse("失败的消息不应进入上下文", contextTurns.any { it.content.startsWith("失败") })
         // 摘要计数只应统计 COMPLETE 消息：12 条有效消息保留 4 条，其余 8 条进摘要
         assertEquals(8, conversationDao.get("c1")!!.summarizedMessageCount)
     }

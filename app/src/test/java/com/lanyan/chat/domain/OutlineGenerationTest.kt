@@ -105,7 +105,7 @@ class OutlineGenerationTest {
         assertTrue("原文转录应包含全部对话", transcript!!.contains("用户：用户问题 0"))
         assertTrue(transcript.contains("助手：助手回答 30"))
         assertEquals("", conversation.transcript)
-        assertTrue("提示词应包含按需参考的大纲", conversation.outlinePrompt.contains("【本会话上下文大纲（按需参考）】"))
+        assertTrue("提示词应包含较早内容的权威记录", conversation.outlinePrompt.contains("【本会话较早内容的完整记录（权威）】"))
         assertFalse("不应再把 20k 原文节选塞进每轮提示词", conversation.outlinePrompt.contains("【原文转录（节选）】"))
         assertTrue("应带有按需查看的规则", conversation.outlinePrompt.contains("使用规则"))
         assertTrue("提示词应保持精简", conversation.outlinePrompt.length < 7_000)
@@ -215,9 +215,10 @@ class OutlineGenerationTest {
     fun `outline prompt is compact and contains on-demand rule`() = runTest {
         val prompt = consolidator.buildOutlinePrompt("# 标题\n- 要点")
         assertTrue(prompt.contains("# 标题"))
-        assertTrue(prompt.contains("按需参考"))
+        assertTrue(prompt.contains("较早内容的完整记录"))
         assertFalse(prompt.contains("【原文转录（节选）】"))
-        assertTrue(prompt.contains("只在") || prompt.contains("只有当"))
+        assertTrue("必须要求模型在涉及历史时先查记录", prompt.contains("必须先在这份记录里定位"))
+        assertTrue(prompt.contains("使用规则"))
     }
 
     @Test

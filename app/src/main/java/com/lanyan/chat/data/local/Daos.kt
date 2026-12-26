@@ -5,6 +5,7 @@ import androidx.room.Delete
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
@@ -52,11 +53,46 @@ interface ConversationDao {
 
 @Dao
 interface MessageDao {
-    @Query("SELECT * FROM messages WHERE conversationId = :conversationId ORDER BY createdAt ASC, id ASC")
-    fun observeForConversation(conversationId: String): Flow<List<MessageEntity>>
-
+    /**
+     * 全量读取（后台任务用）。
+     *
+     * 必须在事务里执行：结果集超出单个 CursorWindow 时 Android 会分多次填充窗口，
+     * 两次填充之间如果有并发写入，行数变化会让 Cursor 按旧行数索引而崩溃。
+     * 事务保证整次读取看到同一个快照；调用方仍应优先用下面的分页接口。
+     */
+    @Transaction
     @Query("SELECT * FROM messages WHERE conversationId = :conversationId ORDER BY createdAt ASC, id ASC")
     suspend fun getForConversation(conversationId: String): List<MessageEntity>
+
+    /** 最近 [limit] 条消息（倒序返回，调用方再反转成时间正序）。界面窗口与上下文都用它。 */
+    @Query(
+        "SELECT * FROM messages WHERE conversationId = :conversationId " +
+            "ORDER BY createdAt DESC, id DESC LIMIT :limit",
+    )
+    fun observeRecentForConversation(conversationId: String, limit: Int): Flow<List<MessageEntity>>
+
+    @Transaction
+    @Query(
+        "SELECT * FROM messages WHERE conversationId = :conversationId " +
+            "ORDER BY createdAt DESC, id DESC LIMIT :limit",
+    )
+    suspend fun getRecentForConversation(conversationId: String, limit: Int): List<MessageEntity>
+
+    /** 关键集分页：取 (createdAt, id) 之前的 [limit] 条，避免 OFFSET 在并发写入下错位。 */
+    @Transaction
+    @Query(
+        "SELECT * FROM messages WHERE conversationId = :conversationId " +
+            "AND (createdAt < :createdAt OR (createdAt = :createdAt AND id < :id)) " +
+            "ORDER BY createdAt DESC, id DESC LIMIT :limit",
+    )
+    suspend fun getBefore(conversationId: String, createdAt: Long, id: String, limit: Int): List<MessageEntity>
+
+    /** 消息总数：只读一行标量，不会撑爆 CursorWindow。 */
+    @Query("SELECT COUNT(*) FROM messages WHERE conversationId = :conversationId")
+    suspend fun countForConversation(conversationId: String): Int
+
+    @Query("SELECT COUNT(*) FROM messages WHERE conversationId = :conversationId")
+    fun observeCountForConversation(conversationId: String): Flow<Int>
 
     @Query("SELECT * FROM messages WHERE id = :id")
     suspend fun get(id: String): MessageEntity?

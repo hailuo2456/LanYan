@@ -70,11 +70,30 @@ class FakeMessageDao : MessageDao {
     val rows = mutableListOf<MessageEntity>()
     val overflowRows = mutableMapOf<String, String>()
 
-    override fun observeForConversation(conversationId: String): Flow<List<MessageEntity>> =
-        MutableStateFlow(ordered(conversationId))
-
     override suspend fun getForConversation(conversationId: String): List<MessageEntity> =
         ordered(conversationId)
+
+    override fun observeRecentForConversation(conversationId: String, limit: Int): Flow<List<MessageEntity>> =
+        MutableStateFlow(ordered(conversationId).takeLast(limit).asReversed())
+
+    override suspend fun getRecentForConversation(conversationId: String, limit: Int): List<MessageEntity> =
+        ordered(conversationId).takeLast(limit).asReversed()
+
+    override suspend fun getBefore(
+        conversationId: String,
+        createdAt: Long,
+        id: String,
+        limit: Int,
+    ): List<MessageEntity> = ordered(conversationId)
+        .filter { it.createdAt < createdAt || (it.createdAt == createdAt && it.id < id) }
+        .takeLast(limit)
+        .asReversed()
+
+    override suspend fun countForConversation(conversationId: String): Int =
+        rows.count { it.conversationId == conversationId }
+
+    override fun observeCountForConversation(conversationId: String): Flow<Int> =
+        MutableStateFlow(rows.count { it.conversationId == conversationId })
 
     override suspend fun get(id: String): MessageEntity? = rows.firstOrNull { it.id == id }
 

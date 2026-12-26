@@ -43,7 +43,11 @@ object MessageTextPacker {
             attachmentStorage = attachmentStorage,
             replaceAutoAttachments = replaceAutoAttachments,
         )
-        if (content == message.content && paths == message.attachmentPaths) return message
-        return message.copy(content = content, attachmentPaths = paths)
+        // 思考过程只用于展示，同样要截断，避免导入的超长思考把 CursorWindow 撑爆。
+        val reasoning = LongMessageText.clampReasoning(message.reasoning)
+        if (content == message.content && paths == message.attachmentPaths && reasoning == message.reasoning) {
+            return message
+        }
+        return message.copy(content = content, attachmentPaths = paths, reasoning = reasoning)
     }
 }
