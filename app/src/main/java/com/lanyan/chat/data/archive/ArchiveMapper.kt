@@ -25,6 +25,8 @@ object ArchiveMapper {
         updatedAt = conversation.updatedAt,
         summary = conversation.summary,
         summarizedMessageCount = conversation.summarizedMessageCount,
+        transcript = conversation.transcript,
+        outlinePrompt = conversation.outlinePrompt,
         autoTitled = conversation.autoTitled,
         aiAvatar = conversation.aiAvatarPath?.let { imageEntries[it] ?: it },
         userAvatar = conversation.userAvatarPath?.let { imageEntries[it] ?: it },
@@ -52,6 +54,8 @@ object ArchiveMapper {
                     .map { attachmentEntries[it] ?: it },
                 senderConversationId = message.senderConversationId,
                 senderName = message.senderName,
+                reasoning = message.reasoning,
+                reasoningMillis = message.reasoningMillis,
             )
         },
     )
@@ -77,6 +81,8 @@ object ArchiveMapper {
             updatedAt = archive.updatedAt,
             summary = archive.summary,
             summarizedMessageCount = archive.summarizedMessageCount,
+            transcript = archive.transcript,
+            outlinePrompt = archive.outlinePrompt,
             autoTitled = archive.autoTitled,
             aiAvatarPath = archive.aiAvatar?.let(resolveFile),
             userAvatarPath = archive.userAvatar?.let(resolveFile),
@@ -102,6 +108,8 @@ object ArchiveMapper {
                 attachmentPaths = message.attachments.mapNotNull(resolveFile).joinToString("\n"),
                 senderConversationId = message.senderConversationId,
                 senderName = message.senderName,
+                reasoning = message.reasoning,
+                reasoningMillis = message.reasoningMillis,
             )
         }
         return conversation to messages
@@ -124,7 +132,9 @@ object ArchiveMapper {
             if (path.isNullOrBlank()) return
             if (result.any { it.absolutePath == path }) return
             val name = java.io.File(path).name
-            result += ArchiveFileRef(path, "$prefix/$name")
+            // 不同目录下可能有同名文件；只按 basename 命名会产生重复 ZIP 条目，
+            // ZipOutputStream 会直接抛 duplicate entry 让整次导出失败。加序号保证唯一。
+            result += ArchiveFileRef(path, "$prefix/${result.size}_$name")
         }
         add(conversation.aiAvatarPath, "files")
         add(conversation.userAvatarPath, "files")

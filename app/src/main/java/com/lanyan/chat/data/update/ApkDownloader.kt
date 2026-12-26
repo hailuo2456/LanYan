@@ -50,6 +50,14 @@ class ApkDownloader(private val context: Context) {
                 }
             }
             if (downloaded == 0L) throw IOException("下载内容为空")
+            // APK 是 ZIP：检查魔数，避免把 release 网页（HTML）当安装包保存。
+            val magic = ByteArray(4)
+            val magicRead = temp.inputStream().use { it.read(magic) }
+            if (magicRead < 4 || magic[0] != 0x50.toByte() || magic[1] != 0x4B.toByte() ||
+                magic[2] != 0x03.toByte() || magic[3] != 0x04.toByte()
+            ) {
+                throw IOException("下载内容不是有效的 APK 安装包")
+            }
             if (target.exists()) target.delete()
             if (!temp.renameTo(target)) {
                 temp.copyTo(target, overwrite = true)
@@ -73,6 +81,7 @@ class ApkDownloader(private val context: Context) {
      */
     private fun openFollowingRedirects(url: String, depth: Int): HttpURLConnection {
         if (depth > MAX_REDIRECTS) throw IOException("重定向次数过多")
+        requireSafeUrl(url)
         val connection = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = CONNECT_TIMEOUT_MS
@@ -86,9 +95,22 @@ class ApkDownloader(private val context: Context) {
             val location = connection.getHeaderField("Location")
             connection.disconnect()
             if (location.isNullOrBlank()) throw IOException("重定向地址缺失")
-            return openFollowingRedirects(location, depth + 1)
+            // 相对 Location 也要能解析；并且每一跳都会重新校验是否 HTTPS + GitHub 域名。
+            return openFollowingRedirects(URL(URL(url), location).toString(), depth + 1)
         }
         return connection
+    }
+
+    /** 只允许 HTTPS，且域名必须是 GitHub 或其下载用的 githubusercontent 子域。 */
+    private fun requireSafeUrl(url: String) {
+        val uri = runCatching { java.net.URI(url) }.getOrNull()
+            ?: throw IOException("下载地址无效")
+        if (!"https".equals(uri.scheme, ignoreCase = true)) {
+            throw IOException("下载地址必须使用 HTTPS")
+        }
+        val host = uri.host?.lowercase() ?: throw IOException("下载地址无效")
+        val allowed = host == "github.com" || host.endsWith(".githubusercontent.com")
+        if (!allowed) throw IOException("下载地址不是 GitHub 域名，已拒绝")
     }
 
     /** 清理旧的安装包，避免长期占用空间。 */

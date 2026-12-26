@@ -48,9 +48,11 @@ class UpdateChecker(
         val releaseName: String,
         val releaseNotes: String,
         val releasePageUrl: String,
-        /** 优先给 APK 直链；找不到资产时退回 release 页面。 */
+        /** APK 直链；没有 APK 资产时为空（不再拿 release 网页冒充安装包）。 */
         val downloadUrl: String,
         val hasUpdate: Boolean,
+        /** 该版本是否附带 .apk 资产。 */
+        val hasApkAsset: Boolean = false,
     )
 
     /**
@@ -79,14 +81,17 @@ class UpdateChecker(
                 .decodeFromString(ReleaseInfo.serializer(), json)
 
             val latest = info.tagName.removePrefix("v").trim()
-            val apk = info.assets.firstOrNull { it.name.endsWith(".apk", ignoreCase = true) }
+            val apk = info.assets.firstOrNull {
+                it.name.endsWith(".apk", ignoreCase = true) && it.downloadUrl.startsWith("https://")
+            }
             UpdateResult(
                 latestVersion = latest.ifBlank { info.tagName },
                 releaseName = info.name.ifBlank { "澜言 v$latest" },
                 releaseNotes = info.body.trim(),
                 releasePageUrl = info.htmlUrl,
-                downloadUrl = apk?.downloadUrl?.takeIf { it.isNotBlank() } ?: info.htmlUrl,
+                downloadUrl = apk?.downloadUrl.orEmpty(),
                 hasUpdate = compareVersion(latest, currentVersionName) > 0,
+                hasApkAsset = apk != null,
             )
         } catch (error: java.net.SocketTimeoutException) {
             throw IOException("连接超时，请检查网络")

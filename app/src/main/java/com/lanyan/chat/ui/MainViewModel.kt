@@ -90,7 +90,8 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
     private val currentConversationId = MutableStateFlow<String?>(null)
     private var generationJob: Job? = null
-    private var maintenanceJob: Job? = null
+    /** 自动标题/摘要/记忆提取任务按会话隔离：切换会话或快速连发不能取消别的会话。 */
+    private val maintenanceJobs = java.util.concurrent.ConcurrentHashMap<String, Job>()
     private var summaryGenerationJob: Job? = null
     /** 自动大纲生成任务，按会话隔离；不会被下一条消息取消，长对话才有机会真正跑完。 */
     private val outlineJobs = java.util.concurrent.ConcurrentHashMap<String, Job>()
@@ -189,7 +190,6 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
             showNotice("请先在设置中填写 API 地址和模型名称")
             return
         }
-        maintenanceJob?.cancel()
         _uiState.update { it.copy(sending = true, notice = null) }
         generationJob = viewModelScope.launch {
             var pending: MessageEntity? = null
@@ -250,6 +250,8 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                     ),
                 )
                 container.chatRepository.touchConversation(conversation.id)
+                // 只取消同一个会话的旧维护任务；别的会话的标题/摘要/记忆提取继续跑。
+                maintenanceJobs.remove(conversation.id)?.cancel()
                 val refreshedConversation = container.chatRepository.getConversation(conversation.id) ?: conversation
                 if (refreshedConversation.isGroup) {
                     runGroupReplies(refreshedConversation, settings)
@@ -380,7 +382,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         }
         val conversationId = currentConversationId.value ?: return
         val baseSettings = _uiState.value.settings
-        maintenanceJob?.cancel()
+        maintenanceJobs.remove(conversationId)?.cancel()
         outlineJobs.remove(conversationId)?.cancel()
         _uiState.update { it.copy(sending = true, notice = null) }
         generationJob = viewModelScope.launch {
@@ -641,24 +643,29 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         settings: ApiSettings,
         forceSummary: Boolean = false,
     ) {
-        maintenanceJob?.cancel()
+        maintenanceJobs.remove(conversationId)?.cancel()
         if (settings.autoOrganizeMemory) {
             scheduleOutlineJob(conversationId, settings, force = forceSummary)
         }
-        maintenanceJob = viewModelScope.launch(Dispatchers.IO) {
-            runCatching { generateTitleIfNeeded(conversationId, settings) }
-            if (settings.memoryEnabled && settings.autoOrganizeMemory) {
-                runCatching { container.memoryConsolidator.learnFromTurn(userText, conversationId) }
-                runCatching {
-                    container.memoryConsolidator.summarizeIfNeeded(
-                        conversationId = conversationId,
-                        settings = settings,
-                        force = forceSummary,
-                        fromScratch = forceSummary,
-                    )
+        val job = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                runCatching { generateTitleIfNeeded(conversationId, settings) }
+                if (settings.memoryEnabled && settings.autoOrganizeMemory) {
+                    runCatching { container.memoryConsolidator.learnFromTurn(userText, conversationId) }
+                    runCatching {
+                        container.memoryConsolidator.summarizeIfNeeded(
+                            conversationId = conversationId,
+                            settings = settings,
+                            force = forceSummary,
+                            fromScratch = forceSummary,
+                        )
+                    }
                 }
+            } finally {
+                maintenanceJobs.remove(conversationId, coroutineContext[Job])
             }
         }
+        maintenanceJobs[conversationId] = job
     }
 
     /**
@@ -893,6 +900,10 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     fun downloadUpdate() {
         val info = _uiState.value.updateInfo ?: return
         if (_uiState.value.downloadProgress != null) return
+        if (!info.hasApkAsset || info.downloadUrl.isBlank()) {
+            showNotice("该版本没有附带 APK 安装包，请在网页里查看")
+            return
+        }
         viewModelScope.launch {
             _uiState.update { it.copy(downloadProgress = 0f, downloadedApkPath = null) }
             try {
@@ -1402,8 +1413,9 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
             try {
                 val result = container.chatImportService.importArchive(uri)
                 val auto = _uiState.value.settings.autoOrganizeMemory
+                val missing = if (result.missingFiles > 0) "；有 ${result.missingFiles} 个附件未能复制" else ""
                 showNotice(
-                    "已导入「${result.title}」，共 ${result.messageCount} 条消息" +
+                    "已导入「${result.title}」，共 ${result.messageCount} 条消息$missing" +
                         if (auto) "，正在后台整理…" else "",
                 )
                 selectConversation(result.conversationId)

@@ -5,7 +5,9 @@ import com.lanyan.chat.data.model.ApiSettings
 import com.lanyan.chat.data.model.PromptMessage
 import com.lanyan.chat.data.model.ReasoningParams
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
@@ -47,7 +49,8 @@ interface ModelGateway {
 class OpenAiClient(
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
-        .writeTimeout(30, TimeUnit.SECONDS)
+        // 多张原图会以 base64 放进请求体（3×8MB ≈ 32MB），上行慢时 30 秒写不完。
+        .writeTimeout(120, TimeUnit.SECONDS)
         // 这是「两次读之间的最长间隔」，不是请求总时长。
         // 推理模型在思考阶段可能长时间不吐字，长文本生成中途也可能停顿，
         // 原来的 120 秒在长文本上会中途掐断连接，表现为输出被拦腰截断。
@@ -67,6 +70,7 @@ class OpenAiClient(
         onReasoning: (String) -> Unit,
         onTruncatedNotice: () -> Unit,
     ): String = withContext(Dispatchers.IO) {
+        try {
         val requestBody = ChatRequest(
             model = settings.model,
             messages = messages.toRequestMessages(),
@@ -94,10 +98,14 @@ class OpenAiClient(
             val reasoningBuilder = StringBuilder()
             // 是否因 max_tokens 用尽被截断
             var truncated = false
+            // 是否看到过正常结束信号（[DONE] 或任意非空 finish_reason）
+            var sawDone = false
+            var sawFinish = false
             // SSE 允许一个事件由多行 data: 组成，空行表示事件结束。
             // 逐行当独立 JSON 解析会在这种分帧方式下丢内容，因此先累积再解析。
             val pending = StringBuilder()
             val onTruncated: () -> Unit = { truncated = true }
+            val onFinish: () -> Unit = { sawFinish = true }
             body.source().use { source ->
                 while (true) {
                     coroutineContext.ensureActive()
@@ -105,9 +113,8 @@ class OpenAiClient(
                     if (line.isEmpty()) {
                         // 事件分隔：把累积的 data 作为一个完整负载处理
                         if (pending.isNotEmpty()) {
-                            val handled = consumeSsePayload(pending.toString(), result, reasoningBuilder, onDelta, onReasoning, onTruncated)
+                            consumeSsePayload(pending.toString(), result, reasoningBuilder, onDelta, onReasoning, onTruncated, onFinish)
                             pending.clear()
-                            if (handled) break
                         }
                         continue
                     }
@@ -117,22 +124,40 @@ class OpenAiClient(
                     val payload = line.removePrefix("data:").trim()
                     if (payload == "[DONE]") {
                         if (pending.isNotEmpty()) {
-                            consumeSsePayload(pending.toString(), result, reasoningBuilder, onDelta, onReasoning, onTruncated)
+                            consumeSsePayload(pending.toString(), result, reasoningBuilder, onDelta, onReasoning, onTruncated, onFinish)
                             pending.clear()
                         }
+                        sawDone = true
                         break
                     }
                     if (payload.isBlank()) continue
+                    // 有些网关用单个换行分隔事件、不发空行。收到下一条 data 前先尝试把
+                    // 已累积的 pending 当完整负载消费掉，避免整段被拼成非法 JSON 全部丢弃。
+                    if (pending.isNotEmpty()) {
+                        val consumed = consumeSsePayload(pending.toString(), result, reasoningBuilder, onDelta, onReasoning, onTruncated, onFinish)
+                        if (consumed) pending.clear()
+                    }
                     if (pending.isNotEmpty()) pending.append('\n')
                     pending.append(payload)
+                    if (pending.length > MAX_SSE_PENDING_CHARS) throw IOException("流式响应帧过大")
                 }
                 // 流结束时可能还有未以空行收尾的负载
                 if (pending.isNotEmpty()) {
-                    consumeSsePayload(pending.toString(), result, reasoningBuilder, onDelta, onReasoning, onTruncated)
+                    consumeSsePayload(pending.toString(), result, reasoningBuilder, onDelta, onReasoning, onTruncated, onFinish)
                 }
             }
             if (truncated) onTruncatedNotice()
+            // 既没有 [DONE] 也没有 finish_reason 就断流：半截内容不能悄悄当完整回复保存。
+            if (!sawDone && !sawFinish && !truncated && result.isNotEmpty()) {
+                throw IOException("连接提前中断，回复可能不完整，请重试")
+            }
             result.toString()
+        }
+        } catch (error: IOException) {
+            // 用户点「停止」时 OkHttp 的阻塞读会抛 IOException("Canceled")；
+            // 若不转换成 CancellationException，消息会被错误地标成 ERROR 并弹提示。
+            if (!isActive) throw CancellationException("已取消", error)
+            throw error
         }
     }
 
@@ -140,7 +165,7 @@ class OpenAiClient(
      * 解析一个完整的 SSE 数据负载。
      *
      * 解析失败不再抛异常中断整条流 —— 长文本已经收到的部分远比一条坏帧重要。
-     * 返回 true 表示遇到 [DONE]（由调用方结束循环）。
+     * 返回 true 表示这个负载已被成功解析（单换行分帧时据此清空 pending）。
      */
     private fun consumeSsePayload(
         payload: String,
@@ -149,6 +174,7 @@ class OpenAiClient(
         onDelta: (String) -> Unit,
         onReasoning: (String) -> Unit,
         onTruncated: () -> Unit = {},
+        onFinish: () -> Unit = {},
     ): Boolean {
         // 多行 data 按 SSE 规范用 \n 连接；某些实现会直接给完整 JSON，两种情况都能处理
         val candidate = payload.trim()
@@ -162,6 +188,7 @@ class OpenAiClient(
 
         chunk.error?.let { throw IOException(it.message) }
         val choice = chunk.choices.firstOrNull()
+        if (choice?.finishReason != null) onFinish()
         // finish_reason == "length" 表示输出被 max_tokens 截断，
         // 这不是网络问题，需要如实告诉用户，而不是悄悄少一段。
         if (choice?.finishReason == "length") {
@@ -178,7 +205,7 @@ class OpenAiClient(
             result.append(content)
             onDelta(content)
         }
-        return false
+        return true
     }
 
     override suspend fun complete(
@@ -286,6 +313,8 @@ class OpenAiClient(
 
     private companion object {
         val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+        /** 单条 SSE 负载上限，防止异常/恶意代理无限拼接撑爆内存。 */
+        const val MAX_SSE_PENDING_CHARS = 1_000_000
     }
 }
 

@@ -47,6 +47,7 @@ enum class ModelBrand(
     MISTRAL("Mistral", Color(0xFFF47D20), R.drawable.ic_model_mistral),
     LLAMA("Llama", Color(0xFF0081FB), R.drawable.ic_model_meta),
     OLLAMA("Ollama", Color(0xFF4B5563), R.drawable.ic_model_ollama),
+    MINIMAX("MiniMax", Color(0xFFE2167F), R.drawable.ic_model_minimax),
     GENERIC("AI 模型", Color(0xFF6B7280), null);
 
     companion object {
@@ -65,6 +66,7 @@ enum class ModelBrand(
                 "ernie" in name || "wenxin" in name || "文心" in name -> WENXIN
                 "hunyuan" in name || "混元" in name -> HUNYUAN
                 "grok" in name -> GROK
+                "minimax" in name || "abab" in name || "海螺" in name -> MINIMAX
                 "mistral" in name || "mixtral" in name || "codestral" in name -> MISTRAL
                 name == "ollama" || name == "local" || name == "本地" || name == "ollama/local" -> OLLAMA
                 "llama" in name || name.contains("meta-") || name == "meta" -> LLAMA

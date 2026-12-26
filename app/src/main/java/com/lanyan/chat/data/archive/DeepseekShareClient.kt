@@ -6,6 +6,7 @@ import com.lanyan.chat.data.local.LanYanDatabase
 import com.lanyan.chat.data.local.MessageEntity
 import com.lanyan.chat.data.local.MessageTextPacker
 import com.lanyan.chat.data.model.MessageRole
+import androidx.room.withTransaction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -232,8 +233,11 @@ class DeepseekShareClient(
                 replaceAutoAttachments = false,
             )
         }
-        database.conversationDao().upsert(conversation)
-        storedMessages.forEach { database.messageDao().upsert(it) }
+        // 事务写入：中途失败不会留下半截会话。
+        database.withTransaction {
+            database.conversationDao().upsert(conversation)
+            storedMessages.forEach { database.messageDao().upsert(it) }
+        }
 
         ImportResult(conversationId, title, storedMessages.size)
     }

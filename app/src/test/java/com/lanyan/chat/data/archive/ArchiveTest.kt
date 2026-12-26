@@ -137,8 +137,41 @@ class ArchiveTest {
         val unpacked = ArchivePackage.unpack(zip, File(folder.root, "unpacked"))
         assertEquals(1, unpacked.conversation.messages.size)
         assertEquals("测试对话", unpacked.conversation.title)
-        val restoredFile = unpacked.files["files/note.txt"]
+        val restoredFile = unpacked.files[entries.getValue(attachment.absolutePath)]
         assertTrue(restoredFile != null && restoredFile.readText() == "附件正文")
+    }
+
+    /** 两个不同目录的同名附件不能产生重复 ZIP 条目（会让整次导出失败）。 */
+    @Test
+    fun `collectFiles unique entries for same basename`() {
+        val a = folder.newFolder("a").resolve("note.txt").apply { writeText("A") }
+        val b = folder.newFolder("b").resolve("note.txt").apply { writeText("B") }
+        val msg = message("m0", 0).copy(attachmentPaths = "${a.absolutePath}\n${b.absolutePath}")
+
+        val refs = ArchiveMapper.collectFiles(conversation(), listOf(msg))
+
+        assertEquals("应收集两个文件", 2, refs.size)
+        assertEquals("归档条目名必须唯一", 2, refs.map { it.archiveEntry }.toSet().size)
+    }
+
+    /** 思考过程与大纲相关字段必须随归档往返保留。 */
+    @Test
+    fun `reasoning and outline fields round trip`() {
+        val source = conversation().copy(
+            transcript = "完整转录",
+            outlinePrompt = "大纲上下文",
+        )
+        val messages = listOf(
+            message("m0", 0).copy(reasoning = "思考过程", reasoningMillis = 1234),
+        )
+
+        val archive = ArchiveMapper.toArchive(source, messages, emptyMap(), emptyMap())
+        val (restored, restoredMessages) = ArchiveMapper.toEntities(archive, { null })
+
+        assertEquals("完整转录", restored.transcript)
+        assertEquals("大纲上下文", restored.outlinePrompt)
+        assertEquals("思考过程", restoredMessages[0].reasoning)
+        assertEquals(1234L, restoredMessages[0].reasoningMillis)
     }
 
     // ---------- 安全：路径穿越 ----------

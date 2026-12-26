@@ -42,6 +42,9 @@ data class ArchiveMessage(
     @SerialName("attachments") val attachments: List<String> = emptyList(),
     @SerialName("senderConversationId") val senderConversationId: String? = null,
     @SerialName("senderName") val senderName: String? = null,
+    /** 思考过程（仅展示，不计入上下文）；旧归档缺省为空。 */
+    @SerialName("reasoning") val reasoning: String = "",
+    @SerialName("reasoningMillis") val reasoningMillis: Long = 0,
 )
 
 @Serializable
@@ -52,6 +55,10 @@ data class ArchiveConversation(
     @SerialName("updatedAt") val updatedAt: Long,
     @SerialName("summary") val summary: String = "",
     @SerialName("summarizedMessageCount") val summarizedMessageCount: Int = 0,
+    /** 完整原文转录（旧版本只存文件；这里为空则导入后由文件/原文重建）。 */
+    @SerialName("transcript") val transcript: String = "",
+    /** 注入系统提示词的大纲上下文；旧归档缺省为空。 */
+    @SerialName("outlinePrompt") val outlinePrompt: String = "",
     @SerialName("autoTitled") val autoTitled: Boolean = false,
     @SerialName("aiAvatar") val aiAvatar: String? = null,
     @SerialName("userAvatar") val userAvatar: String? = null,

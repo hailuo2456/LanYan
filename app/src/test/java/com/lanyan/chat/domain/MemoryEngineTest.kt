@@ -97,7 +97,7 @@ class MemoryEngineTest {
                 id = "m1",
                 conversationId = "c1",
                 role = MessageRole.USER,
-                content = "我的项目进展如何",
+                content = "记账 App 的项目进展如何",
                 status = DeliveryStatus.COMPLETE,
                 createdAt = 1,
             ),
@@ -111,7 +111,7 @@ class MemoryEngineTest {
         assertEquals(MessageRole.USER, lastUser.role)
         assertTrue("记忆应附加在最后一条用户消息末尾", lastUser.content.contains("长期用户记忆"))
         assertTrue(lastUser.content.contains("记账 App"))
-        assertTrue(lastUser.content.startsWith("我的项目进展如何"))
+        assertTrue(lastUser.content.startsWith("记账 App 的项目进展如何"))
     }
 
     /** 编辑消息后旧大纲仍在（summarizedMessageCount 被归零），此时不能再说「权威完整记录」。 */

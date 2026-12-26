@@ -6,6 +6,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.room.Room
+import androidx.room.withTransaction
 import com.lanyan.chat.data.local.AttachmentStorage
 import com.lanyan.chat.data.local.ConversationEntity
 import com.lanyan.chat.data.local.LanYanDatabase
@@ -34,7 +35,8 @@ class ChatExportService(
     suspend fun exportConversation(conversationId: String): String = withContext(Dispatchers.IO) {
         val conversation = database.conversationDao().get(conversationId)
             ?: error("找不到这个对话")
-        val messages = database.messageDao().getForConversation(conversationId)
+        // 分页读取：长会话一次性 SELECT * 会把全部正文物化进内存，导出反而最容易 OOM。
+        val messages = loadAllMessages(conversationId)
 
         val refs = ArchiveMapper.collectFiles(conversation, messages)
         val imageEntries = refs.associate { it.absolutePath to it.archiveEntry }
@@ -93,6 +95,29 @@ class ChatExportService(
         .replace(Regex("[\\\\/:*?\"<>|\\r\\n\\t]"), "_")
         .trim()
         .take(40)
+
+    private suspend fun loadAllMessages(conversationId: String): List<MessageEntity> {
+        val dao = database.messageDao()
+        val all = ArrayList<MessageEntity>()
+        var cursor: MessageEntity? = null
+        while (true) {
+            val page = if (cursor == null) {
+                dao.getRecentForConversation(conversationId, PAGE_SIZE)
+            } else {
+                dao.getBefore(conversationId, cursor.createdAt, cursor.id, PAGE_SIZE)
+            }
+            if (page.isEmpty()) break
+            all.addAll(page)
+            cursor = page.last()
+            if (page.size < PAGE_SIZE) break
+        }
+        all.reverse()
+        return all
+    }
+
+    private companion object {
+        const val PAGE_SIZE = 80
+    }
 }
 
 /**
@@ -110,6 +135,7 @@ class ChatImportService(
         val conversationId: String,
         val title: String,
         val messageCount: Int,
+        val missingFiles: Int = 0,
     )
 
     suspend fun importArchive(uri: android.net.Uri): ImportResult = withContext(Dispatchers.IO) {
@@ -125,16 +151,22 @@ class ChatImportService(
             val unpacked = ArchivePackage.unpack(localZip, File(workDir, "content"))
 
             val newId = java.util.UUID.randomUUID().toString()
+            val failedCopies = java.util.Collections.synchronizedList(mutableListOf<String>())
             val (conversation, messages) = ArchiveMapper.toEntities(
                 archive = unpacked.conversation,
                 resolveFile = { entry ->
                     val source = unpacked.files[entry] ?: return@toEntities null
-                    // 把归档内文件搬到长期目录，文件名加前缀避免冲突
-                    val target = File(attachmentDir, "imp_${System.currentTimeMillis()}_${source.name}")
+                    // 用随机 id 命名：同一毫秒内导入多个同名文件时不会互相覆盖，
+                    // 复制失败时也不会留下半截文件。
+                    val target = File(attachmentDir, "imp_${java.util.UUID.randomUUID()}_${source.name}")
                     runCatching {
                         source.copyTo(target, overwrite = false)
                         target.absolutePath
-                    }.getOrNull()
+                    }.getOrElse {
+                        runCatching { target.delete() }
+                        failedCopies += source.name
+                        null
+                    }
                 },
                 newConversationId = newId,
             )
@@ -147,9 +179,12 @@ class ChatImportService(
                     replaceAutoAttachments = false,
                 )
             }
-            database.conversationDao().upsert(conversation)
-            storedMessages.forEach { database.messageDao().upsert(it) }
-            ImportResult(newId, conversation.title, storedMessages.size)
+            // 整个导入在一个事务里：中途失败不会留下半截会话。
+            database.withTransaction {
+                database.conversationDao().upsert(conversation)
+                storedMessages.forEach { database.messageDao().upsert(it) }
+            }
+            ImportResult(newId, conversation.title, storedMessages.size, failedCopies.size)
         } finally {
             workDir.deleteRecursively()
         }

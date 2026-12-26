@@ -76,6 +76,16 @@ class MemoryConsolidatorTest {
     }
 
     @Test
+    fun `nickname sentence is not stored as profile memory`() = runTest {
+        consolidator.learnFromTurn("他叫我爸爸，我叫你怎么又熬夜，我的名字是不是重点", "c1")
+
+        assertTrue(
+            "不应把整句话当成名字：${memoryDao.getAll().map { it.content }}",
+            memoryDao.getAll().none { it.content.startsWith("用户的名字是") },
+        )
+    }
+
+    @Test
     fun `duplicate memory is not inserted twice`() = runTest {
         consolidator.learnFromTurn("请记住我的生日是一月一日", "c1")
         val changes = consolidator.learnFromTurn("请记住我的生日是一月一日", "c2")

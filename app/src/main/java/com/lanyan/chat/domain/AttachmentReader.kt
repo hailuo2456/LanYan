@@ -76,6 +76,9 @@ class AttachmentReader(
     }
 
     private fun readSafely(file: File): String? = runCatching {
+        // 归档导入允许单文件到 64MB；附件阅读不能整文件 readBytes()，否则小堆机型会 OOM。
+        // 与 AttachmentStorage 的导入上限一致，超过 3MB 的文本文件视为不能展开。
+        if (file.length() > MAX_FILE_BYTES) return null
         val bytes = file.readBytes()
         if (looksBinary(bytes)) return null
         decodeText(bytes)
@@ -92,6 +95,9 @@ class AttachmentReader(
         const val MAX_CHARS_PER_FILE = 120_000
         /** 一轮消息里所有附件的总上限。 */
         const val MAX_TOTAL_CHARS = 200_000
+
+        /** 单文件读取上限（字节）。 */
+        const val MAX_FILE_BYTES = 3 * 1024 * 1024
 
         val NONE = AttachmentReader(maxCharsPerFile = 0, maxTotalChars = 0)
     }

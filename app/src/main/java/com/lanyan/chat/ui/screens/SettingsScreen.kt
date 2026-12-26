@@ -587,7 +587,7 @@ fun SettingsScreen(
 
                 SettingsSection(
                     title = "关于",
-                    description = "当前版本 v1.15.0 · 开源地址 github.com/hailuo2456/LanYan",
+                    description = "当前版本 v1.16.0 · 开源地址 github.com/hailuo2456/LanYan",
                 ) {
                     OutlinedButton(
                         onClick = onCheckUpdate,
@@ -653,12 +653,14 @@ fun SettingsScreen(
                                         }
                                         else -> {
                                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                                Button(
-                                                    onClick = onDownloadUpdate,
-                                                    modifier = Modifier.weight(1f),
-                                                ) { Text("下载更新") }
+                                                if (info.hasApkAsset) {
+                                                    Button(
+                                                        onClick = onDownloadUpdate,
+                                                        modifier = Modifier.weight(1f),
+                                                    ) { Text("下载更新") }
+                                                }
                                                 OutlinedButton(onClick = { openUrl(info.releasePageUrl) }) {
-                                                    Text("网页查看")
+                                                    Text(if (info.hasApkAsset) "网页查看" else "打开下载页")
                                                 }
                                             }
                                         }

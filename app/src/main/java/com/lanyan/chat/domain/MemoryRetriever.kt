@@ -18,8 +18,11 @@ object MemoryRetriever {
                 val ageDays = ((now - (memory.lastUsedAt ?: memory.updatedAt)).coerceAtLeast(0L)) / 86_400_000.0
                 val score = overlap * 4.0 + memory.importance * 0.35 +
                     ln((memory.useCount + 1).toDouble()) * 0.15 + 1.0 / (ageDays + 2.0)
-                memory to score
+                Triple(memory, score, overlap)
             }
+            // 没有任何关键词重叠的记忆不算相关：之前每轮都会固定注入 5 条无关记忆，
+            // 还把它们的「使用次数」刷高，既浪费 token 又让记忆面板的排序失真。
+            .filter { it.third > 0 }
             .sortedByDescending { it.second }
             .take(limit)
             .map { it.first }

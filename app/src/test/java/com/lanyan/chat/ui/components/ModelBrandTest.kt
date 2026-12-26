@@ -22,6 +22,8 @@ class ModelBrandTest {
         assertEquals(ModelBrand.WENXIN, ModelBrand.detect("ernie-4.0"))
         assertEquals(ModelBrand.HUNYUAN, ModelBrand.detect("hunyuan-turbos"))
         assertEquals(ModelBrand.GROK, ModelBrand.detect("grok-4"))
+        assertEquals(ModelBrand.MINIMAX, ModelBrand.detect("MiniMax-M3.1-Flash"))
+        assertEquals(ModelBrand.MINIMAX, ModelBrand.detect("abab6.5s-chat"))
         assertEquals(ModelBrand.MISTRAL, ModelBrand.detect("mistral-large"))
         assertEquals(ModelBrand.LLAMA, ModelBrand.detect("llama-3.1-70b"))
         assertEquals(ModelBrand.OLLAMA, ModelBrand.detect("ollama"))

@@ -28,6 +28,16 @@ class MemoryRetrieverTest {
     }
 
     @Test
+    fun `unrelated memories are not injected at all`() {
+        val result = MemoryRetriever.retrieve(
+            "今天天气不错，随便聊聊",
+            listOf(memory("1", "用户喜欢红茶")),
+        )
+
+        assertTrue("没有关键词重叠就不该注入，也不该记使用次数", result.isEmpty())
+    }
+
+    @Test
     fun `similar memories can be detected for updates`() {
         val similarity = MemoryRetriever.similarity("用户喜欢简洁的回答", "用户喜欢简洁直接的回答")
         assertTrue(similarity > 0.5)

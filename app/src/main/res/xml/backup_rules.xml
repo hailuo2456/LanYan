@@ -1,4 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  Android 11 及以下的自动备份规则。
+  聊天数据库、附件、图片、原文转录和崩溃日志都属于敏感/大体积数据，不参与云备份；
+  应用设置（不含 API Key）仍可备份。API Key 只存在 secure_api_settings 中，已排除。
+-->
 <full-backup-content>
     <exclude domain="sharedpref" path="secure_api_settings.xml" />
+    <exclude domain="database" path="lanyan.db" />
+    <exclude domain="database" path="lanyan.db-wal" />
+    <exclude domain="database" path="lanyan.db-shm" />
+    <exclude domain="database" path="lanyan.db-journal" />
+    <exclude domain="file" path="chat_images" />
+    <exclude domain="file" path="attachments" />
+    <exclude domain="file" path="outline_transcripts" />
+    <exclude domain="file" path="crash" />
 </full-backup-content>

@@ -500,8 +500,19 @@ class MemoryConsolidator(
 
         Regex("(?:^|[。！？!?\n])\\s*请记住[：:，,]?\\s*([^。！？!?\n]{2,180})")
             .findAll(text).forEach { add(MemoryCategory.FACT, it.groupValues[1], 5) }
-        Regex("(?:我叫|我的名字是)\\s*([\\p{L}\\p{N}_·-]{2,24})")
-            .find(text)?.let { add(MemoryCategory.PROFILE, "用户的名字是${it.groupValues[1]}", 4) }
+        // 限定句首/标点之后，并限制中文名 2-4 字：之前会从「他叫我爸爸」「我的名字是不是重点」
+        // 里抓出整句存成用户画像。
+        Regex(
+            "(?:^|[，。！？,.!?\\n])\\s*(?:我叫|我的名字是)\\s*" +
+                "([\\u4e00-\\u9fff]{2,4}|[A-Za-z][A-Za-z0-9_·-]{1,23})(?=[，。！？,.!?\\s]|$)",
+        )
+            .find(text)?.let { match ->
+                val name = match.groupValues[1]
+                // 「我的名字是不是重点」会抓到「不是重点」，名字里通常不会出现这些虚词。
+                if (name.none { it in NAME_REJECT_CHARS }) {
+                    add(MemoryCategory.PROFILE, "用户的名字是$name", 4)
+                }
+            }
         Regex("(?:我住在|我来自)\\s*([^。！？!?\n，,]{2,40})")
             .find(text)?.let { match ->
                 val prefix = if (match.value.startsWith("我住在")) "用户居住在" else "用户来自"
@@ -524,6 +535,9 @@ class MemoryConsolidator(
         const val SUMMARY_INTERVAL = 12
         const val KEEP_RECENT = 4
         const val MAX_TRANSCRIPT_CHARS = 12_000
+
+        /** 姓名候选里出现这些虚词/指示词时，说明抓到的是一句话而不是名字。 */
+        const val NAME_REJECT_CHARS = "不的是吗呢吧啊了在有我你他她它谁怎么什么这个那个重点"
 
         /** 用户消息轮数超过该值后，启用大纲机制。 */
         const val OUTLINE_ROUND_THRESHOLD = 30
