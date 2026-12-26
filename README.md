@@ -9,7 +9,7 @@
 ![Platform](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.0.21-7F52FF?logo=kotlin&logoColor=white)
 ![Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white)
-![Version](https://img.shields.io/badge/version-1.13.3-blue)
+![Version](https://img.shields.io/badge/version-1.14.0-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
 ---
@@ -22,7 +22,10 @@
 - **模型品牌图标**：自动识别 DeepSeek、OpenAI、Claude、Gemini、Qwen（通义）、智谱 GLM、豆包、Kimi、文心、混元、Grok、Mistral、Llama、Ollama，首页大图标、顶栏和切换列表同步显示；不认识时用通用 AI 图标
 - **思考型模型空正文兼容**：后台摘要/大纲不沿用思考强度；正文为空时自动把 `max_tokens` 加倍重试；测试连接改用流式请求并把输出额度从 16 提到 512
 - **DeepSeek chat-demo 界面**：侧栏、顶栏、消息气泡与输入框按官方 chat-demo 重做；保留提示词、头像、大纲、长期记忆等全部入口与设置
-- **长会话大纲**：对话超过 30 轮自动生成；24k 分块 3 路并发生成，失败分块跳过但不提前熔断。系统提示词只注入精简大纲 + 按需参考规则，原文转录在页签里分页读取
+- **长会话大纲**：对话超过 30 轮自动生成；24k 分块 3 路并发生成，失败分块跳过但不提前熔断。系统提示词注入「较早内容的完整记录」，并明确要求模型在涉及历史时先查记录；原文转录在页签里分页读取
+- **稳定前缀，缓存命中率高**：系统提示词只放整段对话不变的内容（人设 + 摘要/大纲），长期记忆改挂到最后一条用户消息末尾，历史消息的前缀缓存可以持续命中；最近的原文始终按「近期消息数」完整保留，不再只剩 4 条
+- **长会话性能**：界面只加载最近 60 条消息，更早的按页追加（关键集分页，不使用 OFFSET）；全量读取在事务里分页物化，单行体积有上限（正文 4 万字符、思考过程 1.2 万、摘要 8000），避免结果集超出 CursorWindow 时在并发写入下崩溃
+- **流式输出更跟手**：界面推送合并到约 15 帧/秒，生成过程中先按纯文本渲染、结束后再切 Markdown，避免「先卡住再一起吐出来」
 - **自动整理**：DeepSeek 分享导入、聊天归档导入后自动整理；修改消息时旧摘要/大纲保留到新内容生成成功
 - **主题风格**：内置澜言与 DeepSeek 风格，默认使用官方 demo 配色与布局；支持自定义配色、圆角、侧边栏与设置页风格（功能在所有主题下保持一致）
 - **思考强度**：可为支持推理的模型设置默认 / 低 / 中 / 高，自动适配各家不同的参数格式
@@ -50,9 +53,9 @@
 
 ## 🚀 下载与安装
 
-[![Download APK](https://img.shields.io/badge/下载-LanYan--1.13.3.apk-2ea44f?logo=android&logoColor=white)](https://github.com/hailuo2456/LanYan/releases/latest)
+[![Download APK](https://img.shields.io/badge/下载-LanYan--1.14.0.apk-2ea44f?logo=android&logoColor=white)](https://github.com/hailuo2456/LanYan/releases/latest)
 
-点击上方按钮前往 [Releases](https://github.com/hailuo2456/LanYan/releases) 下载最新的 `LanYan-1.13.3.apk`，源码压缩包也在同一页面提供。
+点击上方按钮前往 [Releases](https://github.com/hailuo2456/LanYan/releases) 下载最新的 `LanYan-1.14.0.apk`，源码压缩包也在同一页面提供。
 
 > 想体验旧版？见 [历史版本归档（1.0.0 – 1.4.0）](https://github.com/hailuo2456/LanYan/releases/tag/legacy-builds)（已废弃的液态玻璃 Beta 未收录）。
 
