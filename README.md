@@ -14,6 +14,14 @@
 
 ---
 
+## 📸 界面预览
+
+| 记忆中心 | 设置 · 外观 | 关于 |
+|---|---|---|
+| <img src="docs/screenshots/memories.jpg" width="230" alt="记忆中心：长期记忆与会话摘要分层管理" /> | <img src="docs/screenshots/settings-appearance.jpg" width="230" alt="设置：头像、主题风格与聊天背景" /> | <img src="docs/screenshots/settings-about.jpg" width="230" alt="关于：版本信息、检查更新与高级选项" /> |
+
+---
+
 ## ✨ 功能
 
 - **流式对话**：OpenAI 兼容接口，支持 DeepSeek / OpenAI / 通义兼容 / 本地 Ollama，SSE 实时输出、随时停止
