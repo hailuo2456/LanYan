@@ -97,6 +97,8 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     private val outlineJobs = java.util.concurrent.ConcurrentHashMap<String, Job>()
     private var suggestionsJob: Job? = null
     private var launchSuggestionRefreshDone = false
+    /** 老会话补绑定模型只做一次。 */
+    private var unboundModelBindDone = false
 
     /**
      * 界面消息窗口大小：只订阅最近这么多条，更早的由用户点「加载更早」按页追加。
@@ -147,6 +149,17 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch {
             container.settingsStore.settings.collect { settings ->
                 _uiState.update { it.copy(settings = settings) }
+                // 老会话补绑定模型（只做一次）。早期版本只有一个模型，modelProfileId 是空的；
+                // 不补的话这些会话会跟着「当前选中的模型」跑——首页切模型，老会话也跟着换。
+                // 绑定到 slot 1：那正是早期单一模型对应的配置。
+                if (!unboundModelBindDone && settings.profiles.isNotEmpty()) {
+                    unboundModelBindDone = true
+                    val fallback = settings.profiles.firstOrNull { it.slot == 1 }
+                        ?: settings.profiles.first()
+                    viewModelScope.launch(Dispatchers.IO) {
+                        runCatching { container.chatRepository.bindUnboundConversations(fallback.id) }
+                    }
+                }
                 // 每次启动应用刷新一次首页开场问题
                 if (!launchSuggestionRefreshDone) {
                     launchSuggestionRefreshDone = true
@@ -214,10 +227,17 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                     rawText = text,
                     existingAttachmentPaths = importedAttachments.joinToString("\n") { it.path },
                 )
+                val draft = _uiState.value
+                // 新会话在创建的那一刻就绑定具体模型：绑定一旦落库，首页之后怎么切模型都不影响它。
+                val chosenModel = draft.draftModelProfileId
+                    ?: settings.activeProfileId
+                    ?: settings.resolveProfile()?.id
                 val conversation = currentConversationId.value
                     ?.let { container.chatRepository.getConversation(it) }
-                    ?: container.chatRepository.createConversation(messageText.ifBlank { "图片对话" }).also { created ->
-                        val draft = _uiState.value
+                    ?: container.chatRepository.createConversation(
+                        messageText.ifBlank { "图片对话" },
+                        chosenModel,
+                    ).also { created ->
                         if (draft.draftAiAvatar != null) {
                             container.chatRepository.setConversationAiAvatar(created.id, draft.draftAiAvatar)
                         }
@@ -226,10 +246,6 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                         }
                         if (draft.draftSystemPrompt != null) {
                             container.chatRepository.setConversationPrompt(created.id, draft.draftSystemPrompt)
-                        }
-                        val chosenModel = draft.draftModelProfileId ?: settings.activeProfileId
-                        if (chosenModel != null) {
-                            container.chatRepository.setConversationModel(created.id, chosenModel)
                         }
                         currentConversationId.value = created.id
                         _uiState.update {
@@ -258,7 +274,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                     return@launch
                 }
                 val effectiveSettings = settings.withProfile(
-                    settings.resolveProfile(refreshedConversation.modelProfileId),
+                    settings.resolveConversationProfile(refreshedConversation.modelProfileId),
                 ).copy(memoryEnabled = _uiState.value.memoryOverride ?: settings.memoryEnabled)
                 // 记忆检索与附件读取是 CPU / IO 工作，不要占用主线程
                 val prompt = withContext(Dispatchers.IO) {
@@ -420,7 +436,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
 
                 val memoryEnabled = _uiState.value.memoryOverride ?: baseSettings.memoryEnabled
                 val effective = baseSettings.withProfile(
-                    baseSettings.resolveProfile(conversation.modelProfileId),
+                    baseSettings.resolveConversationProfile(conversation.modelProfileId),
                 ).copy(memoryEnabled = memoryEnabled)
                 // 删除后的消息就是“原消息之前的内容 + 编辑后的这条”，不必再全量读一遍数据库
                 val remaining = all.subList(0, index) + edited
@@ -762,7 +778,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         val conversation = _uiState.value.conversations.firstOrNull { it.id == conversationId } ?: return
         if (conversation.summary.isNotBlank() || conversation.outlinePrompt.isNotBlank()) return
         // 大纲必须和这个会话自己的模型一致，不能沿用设置页里当前选中的模型。
-        val effective = settings.withProfile(settings.resolveProfile(conversation.modelProfileId))
+        val effective = settings.withProfile(settings.resolveConversationProfile(conversation.modelProfileId))
         scheduleOutlineJob(conversationId, effective, force = false)
     }
 
@@ -966,7 +982,9 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
             val state = _uiState.value
             val group = container.chatRepository.createGroupConversation(
                 members = members,
-                modelProfileId = state.draftModelProfileId ?: state.settings.activeProfileId,
+                modelProfileId = state.draftModelProfileId
+                    ?: state.settings.activeProfileId
+                    ?: state.settings.resolveProfile()?.id,
             )
             currentConversationId.value = group.id
             _uiState.update {
@@ -992,7 +1010,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         }
         for (member in members) {
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
-            val profile = settings.resolveProfile(member.modelProfileId ?: group.modelProfileId)
+            val profile = settings.resolveConversationProfile(member.modelProfileId ?: group.modelProfileId)
             val effective = settings.withProfile(profile)
             val history = container.chatRepository.currentMessages(group.id)
             val prompt = buildGroupPrompt(group, member, history, effective)
@@ -1308,7 +1326,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                     finishSummaryGeneration(stage = "对话不存在或已被删除", error = "对话不存在或已被删除")
                     return@launch
                 }
-                val effective = settings.withProfile(settings.resolveProfile(conversation.modelProfileId))
+                val effective = settings.withProfile(settings.resolveConversationProfile(conversation.modelProfileId))
                 val generated = generate(effective) { progress ->
                     _uiState.update { state ->
                         val current = state.summaryGeneration ?: return@update state
@@ -1422,11 +1440,20 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 // 导入的会话不会经历「发消息后的维护」；这里主动走一次同样的后台整理。
                 // 用导入会话自己绑定的模型（归档里没有记录时才回退到当前活动模型）。
                 val currentSettings = _uiState.value.settings
-                val importedConversation = container.chatRepository.getConversation(result.conversationId)
+                var importedConversation = container.chatRepository.getConversation(result.conversationId)
+                // 归档里没带模型绑定（或用户选择清除绑定）时，用当前模型补上，
+                // 别让它落到 slot 1 那条固定默认上。
+                if (importedConversation?.modelProfileId == null) {
+                    val profileId = currentSettings.resolveProfile()?.id
+                    if (profileId != null) {
+                        container.chatRepository.setConversationModel(result.conversationId, profileId)
+                        importedConversation = importedConversation?.copy(modelProfileId = profileId)
+                    }
+                }
                 scheduleMaintenance(
                     result.conversationId,
                     "",
-                    currentSettings.withProfile(currentSettings.resolveProfile(importedConversation?.modelProfileId)),
+                    currentSettings.withProfile(currentSettings.resolveConversationProfile(importedConversation?.modelProfileId)),
                     forceSummary = false,
                 )
             } catch (error: Exception) {
@@ -1453,11 +1480,20 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 // 之前这里只导入消息，没有触发大纲维护；现在和普通对话一样自动整理。
                 // 后台整理跟着这个会话绑定的模型走，而不是设置页当前选中的模型。
                 val currentSettings = _uiState.value.settings
-                val importedConversation = container.chatRepository.getConversation(result.conversationId)
+                var importedConversation = container.chatRepository.getConversation(result.conversationId)
+                // 归档里没带模型绑定（或用户选择清除绑定）时，用当前模型补上，
+                // 别让它落到 slot 1 那条固定默认上。
+                if (importedConversation?.modelProfileId == null) {
+                    val profileId = currentSettings.resolveProfile()?.id
+                    if (profileId != null) {
+                        container.chatRepository.setConversationModel(result.conversationId, profileId)
+                        importedConversation = importedConversation?.copy(modelProfileId = profileId)
+                    }
+                }
                 scheduleMaintenance(
                     result.conversationId,
                     "",
-                    currentSettings.withProfile(currentSettings.resolveProfile(importedConversation?.modelProfileId)),
+                    currentSettings.withProfile(currentSettings.resolveConversationProfile(importedConversation?.modelProfileId)),
                     forceSummary = false,
                 )
             } catch (error: Exception) {

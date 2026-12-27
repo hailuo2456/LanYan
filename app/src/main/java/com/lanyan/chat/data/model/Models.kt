@@ -36,6 +36,20 @@ data class ApiSettings(
             ?: profiles.firstOrNull()
     }
 
+    /**
+     * 解析「会话绑定的模型」。
+     *
+     * 和 [resolveProfile] 的关键区别：这里绝不回退到 activeProfileId（当前选中的模型）。
+     * activeProfileId 会被首页的模型切换改写，回退过去等于让已经聊过的会话
+     * 跟着用户换模型而变。会话绑定失效（模型被删）时退回 slot 1 这条稳定默认。
+     */
+    fun resolveConversationProfile(modelProfileId: String?): ModelProfile? {
+        val byId = modelProfileId?.let { wanted -> profiles.firstOrNull { it.id == wanted } }
+        return byId
+            ?: profiles.firstOrNull { it.slot == 1 }
+            ?: profiles.firstOrNull()
+    }
+
     /** 生成真正用于请求的设置副本。 */
     fun withProfile(profile: ModelProfile?): ApiSettings {
         if (profile == null) return this

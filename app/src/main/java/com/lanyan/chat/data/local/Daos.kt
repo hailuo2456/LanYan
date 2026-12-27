@@ -50,6 +50,15 @@ interface ConversationDao {
 
     @Query("UPDATE conversations SET modelProfileId = :profileId WHERE id = :id")
     suspend fun setModelProfile(id: String, profileId: String?)
+
+    /**
+     * 给还没绑定模型的旧会话补上绑定。
+     *
+     * 早期版本只有一个模型，会话表里的 modelProfileId 是空的；多模型上线后这些会话
+     * 会跟着「当前选中的模型」跑，表现为在首页切换模型、老会话也跟着换模型。
+     */
+    @Query("UPDATE conversations SET modelProfileId = :profileId WHERE modelProfileId IS NULL")
+    suspend fun bindUnboundModel(profileId: String)
 }
 
 @Dao

@@ -78,8 +78,14 @@ class ChatRepository(
 
     suspend fun getConversation(id: String): ConversationEntity? = conversationDao.get(id)
 
-    suspend fun createConversation(firstMessage: String): ConversationEntity {
-        val conversation = ConversationEntity(title = firstMessage.lineSequence().first().take(32))
+    suspend fun createConversation(
+        firstMessage: String,
+        modelProfileId: String? = null,
+    ): ConversationEntity {
+        val conversation = ConversationEntity(
+            title = firstMessage.lineSequence().first().take(32),
+            modelProfileId = modelProfileId,
+        )
         conversationDao.upsert(conversation)
         return conversation
     }
@@ -100,6 +106,10 @@ class ChatRepository(
 
     suspend fun setConversationModel(id: String, profileId: String?) =
         conversationDao.setModelProfile(id, profileId)
+
+    /** 给还没绑定模型的旧会话补绑定；只补 null 的，已有绑定的会话不动。 */
+    suspend fun bindUnboundConversations(profileId: String) =
+        conversationDao.bindUnboundModel(profileId)
 
     suspend fun saveMessage(message: MessageEntity) = messageDao.upsert(message.clamped())
 

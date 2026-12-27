@@ -60,6 +60,14 @@ class FakeConversationDao : ConversationDao {
     override suspend fun setModelProfile(id: String, profileId: String?) =
         edit(id) { it.copy(modelProfileId = profileId) }
 
+    override suspend fun bindUnboundModel(profileId: String) {
+        rows.indices.forEach { index ->
+            if (rows[index].modelProfileId == null) {
+                rows[index] = rows[index].copy(modelProfileId = profileId)
+            }
+        }
+    }
+
     private fun edit(id: String, transform: (ConversationEntity) -> ConversationEntity) {
         val index = rows.indexOfFirst { it.id == id }
         if (index >= 0) rows[index] = transform(rows[index])

@@ -12,3 +12,11 @@ outputs/
 captures/
 .DS_Store
 *.log
+
+# --- 本机环境文件（不要提交到仓库）---
+debug.keystore
+build.cmd
+RESTORE-NOTES.md
+
+# 仓库根目录不要再放构建产物（历史遗留的 1.4.1 旧包已移出版本控制）
+/LanYan.apk

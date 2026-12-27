@@ -412,9 +412,13 @@ private fun ChatContent(
     val title = currentConversation?.title ?: "新对话"
     val aiAvatar = currentConversation?.aiAvatarPath ?: state.avatars.aiAvatar
     val conversationUserAvatar = currentConversation?.userAvatarPath ?: state.avatars.userAvatar
-    val activeProfile = state.settings.resolveProfile(
-        currentConversation?.modelProfileId ?: state.draftModelProfileId,
-    )
+    // 会话的模型只看它自己的绑定：首页切模型不应该让已经聊过的会话跟着换。
+    // 草稿（首页新建对话）才用当前选中的模型。
+    val activeProfile = if (currentConversation != null) {
+        state.settings.resolveConversationProfile(currentConversation.modelProfileId)
+    } else {
+        state.settings.resolveProfile(state.draftModelProfileId)
+    }
     val modelLabel = when {
         isGroup -> "群组 · $groupSize 位成员"
         activeProfile != null -> "${activeProfile.label} · ${activeProfile.modelName}"
