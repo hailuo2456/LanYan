@@ -9,7 +9,7 @@
 ![Platform](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.0.21-7F52FF?logo=kotlin&logoColor=white)
 ![Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white)
-![Version](https://img.shields.io/badge/version-1.19.0-blue)
+![Version](https://img.shields.io/badge/version-1.20.0-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
 ---
@@ -50,6 +50,7 @@
 - **自动整理**：DeepSeek 分享导入、聊天归档导入后自动整理；修改消息时旧摘要/大纲保留到新内容生成成功
 - **主题风格**：内置澜言与 DeepSeek 风格，默认使用官方 demo 配色与布局；支持自定义配色、圆角、侧边栏与设置页风格（功能在所有主题下保持一致）
 - **思考强度**：可为支持推理的模型设置默认 / 低 / 中 / 高，自动适配各家不同的参数格式
+- **顶栏思考强度**：模型框旁边直接改档位，对话开始之后也能随时调，改完下一轮就生效，只影响这一条对话（同模型的其他对话不受影响）；模型不接收思考参数时控件置灰并说明原因
 - **思考过程展示**：推理模型的思考内容以可折叠区块显示，点击展开 / 收起，并标注耗时
 - **多模态**：一次最多发送 3 张图片，原图上传，点击可全屏查看（需支持视觉的模型）
 - **文件附件**：一次最多附加 3 个文本类文件（源码、Markdown、CSV、JSON、日志等），内容自动提取并注入对话
@@ -74,9 +75,9 @@
 
 ## 🚀 下载与安装
 
-[![Download APK](https://img.shields.io/badge/下载-LanYan--1.19.0.apk-2ea44f?logo=android&logoColor=white)](https://github.com/hailuo2456/LanYan/releases/latest)
+[![Download APK](https://img.shields.io/badge/下载-LanYan--1.20.0.apk-2ea44f?logo=android&logoColor=white)](https://github.com/hailuo2456/LanYan/releases/latest)
 
-点击上方按钮前往 [Releases](https://github.com/hailuo2456/LanYan/releases) 下载最新的 `LanYan-1.19.0.apk`，源码压缩包也在同一页面提供。
+点击上方按钮前往 [Releases](https://github.com/hailuo2456/LanYan/releases) 下载最新的 `LanYan-1.20.0.apk`，源码压缩包也在同一页面提供。
 
 > 想体验旧版？见 [历史版本归档（1.0.0 – 1.4.0）](https://github.com/hailuo2456/LanYan/releases/tag/legacy-builds)（已废弃的液态玻璃 Beta 未收录）。
 
