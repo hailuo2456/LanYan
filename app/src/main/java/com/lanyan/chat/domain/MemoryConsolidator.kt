@@ -127,7 +127,9 @@ class MemoryConsolidator(
         val toSummarize = messages.take(end).drop(existing)
         if (toSummarize.isEmpty()) return false
         val oldSummary = if (fromScratch) "" else conversation?.summary.orEmpty()
-        val chunks = toChunks(toSummarize, MAX_MODEL_TRANSCRIPT_CHARS)
+        val chunks = toChunks(toSummarize, MAX_MODEL_TRANSCRIPT_CHARS) {
+            it.toTranscriptLine(expandAttachments = true)
+        }
         if (chunks.isEmpty()) return false
 
         val summary: String
@@ -155,6 +157,7 @@ class MemoryConsolidator(
             // 也不在原文里，而且后续摘要只从 end 往后推进，那个洞永远补不上。
             // 现在按消息边界分块覆盖全量，计数只推进到真正被覆盖的消息。
             val outcome = runChunks(
+                gateway = modelGateway,
                 settings = settings,
                 chunks = chunks,
                 systemPrompt = SUMMARY_CHUNK_SYSTEM_PROMPT,
@@ -255,7 +258,9 @@ class MemoryConsolidator(
         if (pending.isEmpty()) return false
 
         onProgress?.invoke(SummaryGenerationProgress("正在读取对话…"))
-        val chunks = toChunks(pending, MAX_MODEL_TRANSCRIPT_CHARS)
+        val chunks = toChunks(pending, MAX_MODEL_TRANSCRIPT_CHARS) {
+            it.toTranscriptLine(expandAttachments = true)
+        }
         if (chunks.isEmpty()) return false
         val draft = generateOutline(settings, chunks, onProgress)
 
@@ -320,136 +325,6 @@ class MemoryConsolidator(
     }
 
     /**
-     * 一段待整理的文本，记住它属于本次处理范围里的第几条消息。
-     *
-     * 覆盖范围必须按消息精确统计：只有一条消息的全部片段都成功生成，
-     * 它才算「已经被摘要/大纲覆盖」。否则 summarizedMessageCount 会虚高，
-     * 中间那段内容既不在摘要里、也不在最后几条原文里，模型永远看不到。
-     */
-    private data class TranscriptPiece(val messageIndex: Int, val text: String)
-
-    /** 一个分块：拼好的文本，加上它完整覆盖的消息条数。 */
-    private data class TranscriptChunk(val text: String, val coveredMessages: Int)
-
-    /** 分块并发调用的结果：null 表示该分块重试后仍然失败。 */
-    private data class ChunkOutcome(val results: List<String?>, val firstError: Exception?)
-
-    /** 大纲草稿：文本 + 每个分块的结果（供调用方统计真实覆盖范围）。 */
-    private data class OutlineDraft(val outline: String, val results: List<String?>)
-
-    /**
-     * 把消息渲染成分片。单条消息超过上限时按字符再切，但所有分片都挂在同一个
-     * [TranscriptPiece.messageIndex] 上 —— 只有它们全部成功，这条消息才算被覆盖。
-     */
-    private fun toPieces(messages: List<MessageEntity>, maxChars: Int): List<TranscriptPiece> {
-        val pieces = mutableListOf<TranscriptPiece>()
-        messages.forEachIndexed { index, message ->
-            val line = message.toTranscriptLine()
-            if (line.length <= maxChars) {
-                pieces += TranscriptPiece(index, line)
-                return@forEachIndexed
-            }
-            chunkTranscript(line, maxChars).forEach { part ->
-                pieces += TranscriptPiece(index, part)
-            }
-        }
-        return pieces
-    }
-
-    /** 按消息边界分块，保证每一块都能精确对应到它覆盖的消息。 */
-    private fun toChunks(messages: List<MessageEntity>, maxChars: Int): List<TranscriptChunk> {
-        val pieces = toPieces(messages, maxChars)
-        if (pieces.isEmpty()) return emptyList()
-        val lastPieceOfMessage = pieces.groupBy { it.messageIndex }.mapValues { (_, group) -> group.last() }
-
-        val chunks = mutableListOf<TranscriptChunk>()
-        var buffer = mutableListOf<TranscriptPiece>()
-        var size = 0
-
-        fun flush() {
-            if (buffer.isEmpty()) return
-            val covered = buffer.count { piece -> lastPieceOfMessage[piece.messageIndex] === piece }
-            chunks += TranscriptChunk(buffer.joinToString("\n") { it.text }, covered)
-            buffer = mutableListOf()
-            size = 0
-        }
-
-        pieces.forEach { piece ->
-            val separator = if (buffer.isEmpty()) 0 else 1
-            if (buffer.isNotEmpty() && size + separator + piece.text.length > maxChars) flush()
-            buffer += piece
-            size += (if (buffer.size == 1) 0 else 1) + piece.text.length
-        }
-        flush()
-        return chunks
-    }
-
-    /** 从起点开始连续成功的分块一共覆盖了多少条消息。 */
-    private fun coveredPrefix(chunks: List<TranscriptChunk>, results: List<String?>): Int {
-        var covered = 0
-        for (index in chunks.indices) {
-            if (index >= results.size || results[index] == null) break
-            covered += chunks[index].coveredMessages
-        }
-        return covered
-    }
-
-    /**
-     * 分块并发调用模型。
-     *
-     * 用有限的并发在速度和稳定性之间取平衡；失败的分块跳过，不中断其余分块。
-     * 不要因为「连续几段失败」就提前跳过剩余分块：网络/限流常是瞬时的，
-     * 提前熔断会让后面本可成功的段全部被算成失败（v1.12.0 的 209 段误报）。
-     */
-    private suspend fun runChunks(
-        settings: ApiSettings,
-        chunks: List<TranscriptChunk>,
-        systemPrompt: String,
-        maxTokens: Int,
-        stage: String,
-        onProgress: ((SummaryGenerationProgress) -> Unit)?,
-    ): ChunkOutcome {
-        val partials = arrayOfNulls<String>(chunks.size)
-        val errors = arrayOfNulls<Exception>(chunks.size)
-        val completedCount = AtomicInteger(0)
-        onProgress?.invoke(SummaryGenerationProgress(stage, completed = 0, total = chunks.size))
-        coroutineScope {
-            val semaphore = Semaphore(MAX_CHUNK_CONCURRENCY)
-            chunks.forEachIndexed { index, chunk ->
-                launch {
-                    semaphore.withPermit {
-                        try {
-                            partials[index] = modelGateway.completeResilient(
-                                settings = settings,
-                                messages = listOf(
-                                    PromptMessage(MessageRole.SYSTEM, systemPrompt),
-                                    PromptMessage(
-                                        MessageRole.USER,
-                                        "第 ${index + 1}/${chunks.size} 段对话：\n\n${chunk.text}",
-                                    ),
-                                ),
-                                maxTokens = maxTokens,
-                            )
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (error: Exception) {
-                            errors[index] = error
-                        }
-                        onProgress?.invoke(
-                            SummaryGenerationProgress(
-                                stage = "正在整理对话…",
-                                completed = completedCount.incrementAndGet(),
-                                total = chunks.size,
-                            ),
-                        )
-                    }
-                }
-            }
-        }
-        return ChunkOutcome(partials.toList(), errors.firstOrNull { it != null })
-    }
-
-    /**
      * 生成大纲。
      *
      * 分块已由调用方按消息边界切好；这里负责逐块出要点再合并，短对话只调用一次模型。
@@ -480,6 +355,7 @@ class MemoryConsolidator(
         }
 
         val outcome = runChunks(
+            gateway = modelGateway,
             settings = settings,
             chunks = chunks,
             systemPrompt = OUTLINE_CHUNK_SYSTEM_PROMPT,
@@ -602,7 +478,16 @@ class MemoryConsolidator(
     internal fun buildTranscript(messages: List<MessageEntity>): String =
         messages.joinToString("\n") { it.toTranscriptLine() }.trim()
 
-    private fun MessageEntity.toTranscriptLine(): String {
+    /**
+     * 一条消息在转录里的样子。
+     *
+     * [expandAttachments] 为 true 时把长文本附件的全文读回来。超长正文入库时会被转成
+     * 自动附件，content 只剩 500 字预览 —— 不读回全文，摘要/大纲看到的就只是开头几百字，
+     * 「覆盖了全部消息」名不副实，长消息的结论会整段丢失。
+     *
+     * 存档用的转录不展开附件：每次刷新都把所有附件文件重读一遍，在老设备上是纯浪费。
+     */
+    private fun MessageEntity.toTranscriptLine(expandAttachments: Boolean = false): String {
         val speaker = if (role == MessageRole.USER) "用户" else "助手"
         val text = content.ifBlank {
             when {
@@ -611,10 +496,7 @@ class MemoryConsolidator(
                 else -> ""
             }
         }
-        // 超长正文入库时被转成自动附件，content 只剩 500 字预览。
-        // 不把附件全文读回来，摘要/大纲看到的就只是开头几百字，
-        // 「覆盖了全部消息」也就名不副实 —— 长消息的内容会整段丢失。
-        val expanded = expandedAttachmentText()
+        val expanded = if (expandAttachments) expandedAttachmentText() else ""
         return if (expanded.isBlank()) "$speaker：$text" else "$speaker：$text\n$expanded"
     }
 
@@ -622,26 +504,6 @@ class MemoryConsolidator(
     private fun MessageEntity.expandedAttachmentText(): String {
         if (attachmentPaths.isBlank()) return ""
         return attachmentReader.expand(attachmentPaths, TRANSCRIPT_ATTACHMENT_CHARS)
-    }
-
-    /** 按字符数切分长转录，尽量在换行处断开。 */
-    internal fun chunkTranscript(transcript: String, maxChars: Int): List<String> {
-        if (transcript.isEmpty()) return listOf("")
-        val chunks = ArrayList<String>()
-        var start = 0
-        val safeMax = maxChars.coerceAtLeast(1)
-        while (start < transcript.length) {
-            var end = minOf(start + safeMax, transcript.length)
-            if (end < transcript.length) {
-                val newline = transcript.lastIndexOf('\n', end - 1)
-                if (newline > start + safeMax / 2) end = newline
-            }
-            if (end <= start) end = minOf(start + safeMax, transcript.length)
-            chunks += transcript.substring(start, end)
-            start = end
-            if (start < transcript.length && transcript[start] == '\n') start++
-        }
-        return chunks
     }
 
     /** 拼装注入系统提示词的精简上下文：按需参考的大纲 + 明确规则，不再带原文节选。 */
@@ -730,8 +592,6 @@ class MemoryConsolidator(
          * 24,000 对 deepseek-chat 的 64k 上下文仍有余量，同时把段数降到约四分之一。
          */
         const val MAX_MODEL_TRANSCRIPT_CHARS = 24_000
-        /** 分块/合并请求的并发路数：提高长对话大纲生成速度。 */
-        const val MAX_CHUNK_CONCURRENCY = 3
         /**
          * 完整转录通常写文件；只有文件写入失败时才退回数据库，
          * 此时截断到这个长度以避免撑爆 CursorWindow（详见 buildTranscript 注释）。

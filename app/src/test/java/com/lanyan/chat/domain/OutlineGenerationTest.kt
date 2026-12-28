@@ -274,7 +274,7 @@ class OutlineGenerationTest {
     @Test
     fun `chunking covers every line`() = runTest {
         val text = (1..100).joinToString("\n") { "第 $it 行内容" }
-        val chunks = consolidator.chunkTranscript(text, 100)
+        val chunks = chunkTranscript(text, 100)
 
         assertTrue(chunks.size > 1)
         val joined = chunks.joinToString("\n")

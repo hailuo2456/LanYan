@@ -449,6 +449,11 @@ private fun ChatContent(
     val effortModelName = effortProfile?.modelName?.takeIf { it.isNotBlank() } ?: state.settings.model
     val effortStyle = effortProfile?.reasoningStyle ?: ReasoningStyle.AUTO
     val showEffortChip = effortProfile != null && !isGroup
+    // 会话索引：每条消息都要找发送方。逐条线性扫会话列表是 O(消息数 × 会话数)，
+    // 会话一多就白烧 CPU，老设备上尤其明显。
+    val conversationsById = remember(state.conversations) {
+        state.conversations.associateBy { it.id }
+    }
     val onModelClick: () -> Unit = {
         if (state.currentConversationId != null) {
             showModelLocked = true
@@ -535,31 +540,13 @@ private fun ChatContent(
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .then(if (canSwitchModel) Modifier.clickable { onModelClick() } else Modifier)
-                                    .padding(horizontal = 4.dp),
-                            ) {
-                                ModelBrandBadge(modelBrand, size = 15.dp, contentDescription = null)
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    modelLabel,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                if (canSwitchModel) {
-                                    Icon(
-                                        Icons.Rounded.ChevronRight,
-                                        contentDescription = "切换模型",
-                                        modifier = Modifier.size(12.dp),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
+                        TopBarModelArea(
+                            modelLabel = modelLabel,
+                            modelBrand = modelBrand,
+                            compact = true,
+                            canSwitchModel = canSwitchModel,
+                            onModelClick = onModelClick,
+                        ) {
                             if (showEffortChip) {
                                 ReasoningEffortChip(
                                     effort = effort,
@@ -600,32 +587,13 @@ private fun ChatContent(
                         fontWeight = FontWeight.Medium,
                         modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
                     )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(100))
-                                .then(if (canSwitchModel) Modifier.clickable { onModelClick() } else Modifier)
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                        ) {
-                            ModelBrandBadge(modelBrand, size = 18.dp, contentDescription = null)
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                modelLabel,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            if (canSwitchModel) {
-                                Icon(
-                                    Icons.Rounded.ChevronRight,
-                                    contentDescription = "切换模型",
-                                    modifier = Modifier.size(14.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
+                    TopBarModelArea(
+                        modelLabel = modelLabel,
+                        modelBrand = modelBrand,
+                        compact = false,
+                        canSwitchModel = canSwitchModel,
+                        onModelClick = onModelClick,
+                    ) {
                         if (showEffortChip) {
                             ReasoningEffortChip(
                                 effort = effort,
@@ -732,8 +700,7 @@ private fun ChatContent(
                         }
                     }
                     items(state.messages, key = { it.id }) { message ->
-                        val sender = message.senderConversationId
-                            ?.let { id -> state.conversations.firstOrNull { it.id == id } }
+                        val sender = message.senderConversationId?.let { id -> conversationsById[id] }
                         Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                             MessageItem(
                                 message = message,
@@ -1322,6 +1289,63 @@ private fun MessageItem(
     }
     viewingAttachment?.let { file ->
         TextAttachmentDialog(file = file, onDismiss = { viewingAttachment = null })
+    }
+}
+
+
+/**
+ * 顶栏的「模型框 + 思考强度」。
+ *
+ * 两个控件挨在一起但各管各的：模型框点了换模型（对话开始后模型是锁定的），
+ * 思考强度点了改档位（随时都能改，下一轮就生效）。
+ *
+ * 紧凑端（手机竖屏）与宽屏端（平板/横屏）长得不一样，但结构一样，
+ * 所以只在这里写一份，两个顶栏都调它。
+ */
+@Composable
+private fun TopBarModelArea(
+    modelLabel: String,
+    modelBrand: ModelBrand,
+    compact: Boolean,
+    canSwitchModel: Boolean,
+    onModelClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    effortChip: @Composable () -> Unit,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = modifier) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .then(if (!compact) Modifier.clip(RoundedCornerShape(100)) else Modifier)
+                .then(if (canSwitchModel) Modifier.clickable { onModelClick() } else Modifier)
+                .padding(
+                    horizontal = if (compact) 4.dp else 10.dp,
+                    vertical = if (compact) 0.dp else 6.dp,
+                ),
+        ) {
+            ModelBrandBadge(modelBrand, size = if (compact) 15.dp else 18.dp, contentDescription = null)
+            Spacer(Modifier.width(if (compact) 4.dp else 6.dp))
+            Text(
+                modelLabel,
+                style = if (compact) {
+                    MaterialTheme.typography.labelSmall
+                } else {
+                    MaterialTheme.typography.labelMedium
+                },
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (canSwitchModel) {
+                Icon(
+                    Icons.Rounded.ChevronRight,
+                    contentDescription = "切换模型",
+                    modifier = Modifier.size(if (compact) 12.dp else 14.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        effortChip()
     }
 }
 

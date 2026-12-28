@@ -33,6 +33,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -114,17 +115,19 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     private val messageWindow = MutableStateFlow(ChatRepository.DEFAULT_WINDOW)
 
     init {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             // 老版本遗留的 max_tokens=2048 会导致长回答被截断，启动时迁移一次
             runCatching { container.settingsStore.migrateLegacyDefaultsIfNeeded() }
         }
+        // 两个存量修复任务串行跑，并延后到首帧之后：
+        // 它们都要大量读库写盘，在老设备（慢闪存、小内存）上同时开工会互相抢 IO，
+        // 把启动拖垮；延后一点让界面先能用上。
         viewModelScope.launch(Dispatchers.IO) {
-            // 旧版的原文转录存在数据库里且可能被截断；启动时从消息表重建完整文件
-            runCatching { container.memoryConsolidator.repairTranscriptsIfMissing() }
-        }
-        viewModelScope.launch(Dispatchers.IO) {
+            delay(STARTUP_REPAIR_DELAY_MS)
             // 旧版超长消息正文已被 v10 迁移挪进 message_overflow，这里转成附件文件
             runCatching { container.messageTextOverflowRepair.convertPending() }
+            // 旧版的原文转录存在数据库里且可能被截断；启动时从消息表重建完整文件
+            runCatching { container.memoryConsolidator.repairTranscriptsIfMissing() }
         }
         viewModelScope.launch {
             container.chatRepository.conversations.collect { conversations ->
@@ -1581,6 +1584,9 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
 
         /** 界面最多一次性保留的消息条数；更早的内容仍可通过导出查看。 */
         const val MAX_LOADED_MESSAGES = 600
+
+        /** 启动后延迟多久才做存量修复：让首帧先出来，老设备别在启动瞬间抢 IO。 */
+        const val STARTUP_REPAIR_DELAY_MS = 1200L
 
         /** 群组发言时所有附件正文的总预算（字符）。 */
         const val GROUP_ATTACHMENT_BUDGET = 40_000
