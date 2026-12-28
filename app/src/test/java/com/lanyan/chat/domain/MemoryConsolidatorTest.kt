@@ -9,6 +9,7 @@ import com.lanyan.chat.data.model.MessageRole
 import com.lanyan.chat.data.repository.ChatRepository
 import com.lanyan.chat.data.repository.MemoryRepository
 import kotlinx.coroutines.test.runTest
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -261,6 +262,49 @@ class MemoryConsolidatorTest {
             prompts.contains("消息15-"),
         )
         assertEquals(16, conversationDao.get("c1")!!.summarizedMessageCount)
+    }
+
+    /**
+     * 回归测试：摘要/大纲必须看到长文本附件的全文，而不是 500 字预览。
+     *
+     * 超长消息入库时正文会被转成自动附件，content 只留 500 字预览。
+     * 摘要/大纲不把附件全文读回来，那条消息的内容就只剩开头几百字 ——
+     * 「覆盖了全部消息」名不副实，长消息的结论会被整段丢掉。
+     */
+    @Test
+    fun `transcript must include the full text of long message attachments`() = runTest {
+        val dir = File(System.getProperty("java.io.tmpdir") ?: ".", "lanyan-attach-${System.nanoTime()}")
+        dir.mkdirs()
+        val file = File(dir, "长文本_自动_test.txt")
+        file.writeText("完整正文".repeat(2000))
+        try {
+            conversation(id = "c1")
+            messageDao.upsert(
+                MessageEntity(
+                    id = "m0",
+                    conversationId = "c1",
+                    role = MessageRole.ASSISTANT,
+                    content = "前 500 字预览…（内容过长，完整内容已保存为附件）",
+                    createdAt = 0,
+                    attachmentPaths = file.absolutePath,
+                ),
+            )
+            repeat(12) { index -> messageDao.upsert(turn("c1", 100 + index)) }
+
+            val withReader = MemoryConsolidator(
+                memoryRepository,
+                chatRepository,
+                gateway,
+                FakeOutlineTranscriptStore(),
+                AttachmentReader(),
+            )
+            assertTrue(withReader.summarizeIfNeeded("c1", ApiSettings()))
+
+            val sent = gateway.calls.joinToString("\n") { call -> call.joinToString("\n") { it.content } }
+            assertTrue("摘要输入必须包含附件里的完整正文", sent.contains("完整正文".repeat(50)))
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 
     /** 回归测试：某个分块失败时，不能把没被摘要覆盖的消息算进 summarizedMessageCount。 */

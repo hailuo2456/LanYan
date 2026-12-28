@@ -47,30 +47,15 @@ class MemoryEngine(
         }
         if (relevantMemories.isNotEmpty()) memoryRepository.markUsed(relevantMemories.map { it.id })
 
-        // 系统提示词只放「整段对话期间不变」的内容：基础人设 + 摘要/大纲。
-        // 任何随轮次变化的东西（长期记忆、附件展开）都不能放这里，否则前缀缓存全废。
-        val systemContent = buildString {
-            val basePrompt = conversation.systemPrompt?.takeIf { it.isNotBlank() }
-                ?: settings.systemPrompt
-            append(basePrompt.ifBlank { "你是一位乐于助人的 AI 助手。" })
-            if (conversation.outlinePrompt.isNotBlank()) {
-                if (conversation.summary.isNotBlank()) {
-                    // markSummaryStale() 会把 summarizedMessageCount 归零但保留旧大纲；
-                    // 这期间它是「修改前」的记录，不能再说成权威完整记录。
-                    val stale = conversation.summarizedMessageCount == 0
-                    append("\n\n").append(buildOutlineContextPrompt(conversation.summary, stale = stale))
-                }
-            } else if (conversation.summary.isNotBlank()) {
-                val stale = conversation.summarizedMessageCount == 0
-                append(
-                    if (stale) {
-                        "\n\n以下是修改消息前生成的旧摘要（可能已过期，仅供参考；与最近消息冲突时以最近消息为准）：\n"
-                    } else {
-                        "\n\n当前会话较早内容的摘要：\n"
-                    },
-                ).append(conversation.summary)
-            }
-        }
+        // 系统提示词只放「整段对话期间不变」的内容：基础人设。
+        //
+        // 摘要/大纲以前也放在这里，但它每 10~12 条消息就会重写一次。DeepSeek 的硬盘缓存
+        // 是「前缀匹配」：系统提示词一变，后面整段历史的缓存全部失效，等于每 10 轮把
+        // 整段对话按原价重新计费一次（命中价与未命中价差约 50 倍）。
+        // 现在把摘要/大纲挪到请求末尾，它变了也只影响最后一条消息，历史前缀照常命中。
+        val basePrompt = conversation.systemPrompt?.takeIf { it.isNotBlank() }
+            ?: settings.systemPrompt
+        var systemContent = basePrompt.ifBlank { "你是一位乐于助人的 AI 助手。" }
 
         val usable = messages.filter {
             it.status == DeliveryStatus.COMPLETE &&
@@ -124,12 +109,19 @@ class MemoryEngine(
             )
         }.toMutableList()
 
-        val memoryBlock = buildMemoryBlock(relevantMemories)
-        if (memoryBlock.isNotEmpty()) {
+        // 请求末尾的上下文块：较早内容的记录 + 本轮相关的长期记忆。
+        // 两者都是「每轮可能变」的内容，放末尾才不会打断历史的前缀缓存。
+        val tail = listOf(buildContextBlock(conversation), buildMemoryBlock(relevantMemories))
+            .filter { it.isNotBlank() }
+            .joinToString("\n\n")
+        if (tail.isNotBlank()) {
             val lastUserIndex = history.indexOfLast { it.role == MessageRole.USER }
             if (lastUserIndex >= 0) {
                 val target = history[lastUserIndex]
-                history[lastUserIndex] = target.copy(content = target.content + memoryBlock)
+                history[lastUserIndex] = target.copy(content = target.content + "\n\n" + tail)
+            } else {
+                // 窗口里没有用户消息（极少见的重新生成场景）只能退回系统提示词。
+                systemContent = systemContent + "\n\n" + tail
             }
         }
 
@@ -140,15 +132,47 @@ class MemoryEngine(
         )
     }
 
-    /** 记忆块：附加在最后一条用户消息末尾，不进入系统提示词，保证前缀缓存稳定。 */
+    /** 记忆块：附加在请求末尾，不进入系统提示词，保证前缀缓存稳定。 */
     private fun buildMemoryBlock(memories: List<com.lanyan.chat.data.local.MemoryEntity>): String {
         if (memories.isEmpty()) return ""
         return buildString {
-            append("\n\n【可能相关的长期用户记忆】仅在适合当前问题时自然使用；不要复述列表，也不要当作绝对事实：\n")
+            append("【可能相关的长期用户记忆】仅在适合当前问题时自然使用；不要复述列表，也不要当作绝对事实：\n")
             memories.forEach { memory ->
                 append("- [").append(memory.category.label).append("] ").append(memory.content).append('\n')
             }
         }.trimEnd()
+    }
+
+    /**
+     * 较早内容的记录（摘要 / 大纲）。
+     *
+     * 放在请求末尾而不是系统提示词里：摘要每 10~12 条消息就会重写一次，
+     * 而 DeepSeek 的硬盘缓存按前缀匹配 —— 系统提示词一变，整段历史的缓存全部失效。
+     */
+    private fun buildContextBlock(conversation: ConversationEntity): String {
+        val body = when {
+            conversation.outlinePrompt.isNotBlank() && conversation.summary.isNotBlank() -> {
+                // markSummaryStale() 会把 summarizedMessageCount 归零但保留旧大纲；
+                // 这期间它是「修改前」的记录，不能再说成权威完整记录。
+                val stale = conversation.summarizedMessageCount == 0
+                buildOutlineContextPrompt(conversation.summary, stale = stale)
+            }
+            conversation.outlinePrompt.isBlank() && conversation.summary.isNotBlank() -> {
+                val stale = conversation.summarizedMessageCount == 0
+                buildString {
+                    append(
+                        if (stale) {
+                            "以下是修改消息前生成的旧摘要（可能已过期，仅供参考；与最近消息冲突时以最近消息为准）：\n"
+                        } else {
+                            "当前会话较早内容的摘要：\n"
+                        },
+                    ).append(conversation.summary)
+                }
+            }
+            else -> ""
+        }
+        if (body.isBlank()) return ""
+        return "【系统提供的会话上下文】以下内容由系统提供，不是用户发出的消息：\n" + body
     }
 
     private companion object {

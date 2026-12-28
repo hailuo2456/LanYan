@@ -258,6 +258,7 @@ class FakeModelGateway(private var reply: String = "模拟摘要") : ModelGatewa
         onDelta: (String) -> Unit,
         onReasoning: (String) -> Unit,
         onTruncatedNotice: () -> Unit,
+        onUsage: (com.lanyan.chat.data.model.TokenUsage) -> Unit,
     ): String {
         calls += messages
         requestMaxTokens += settings.maxTokens

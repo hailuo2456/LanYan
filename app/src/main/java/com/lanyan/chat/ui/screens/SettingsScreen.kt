@@ -566,6 +566,14 @@ fun SettingsScreen(
                         if (state.archiving) {
                             Spacer(Modifier.height(10.dp))
                             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            state.importStage?.let {
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    it,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
 
@@ -587,7 +595,7 @@ fun SettingsScreen(
 
                 SettingsSection(
                     title = "关于",
-                    description = "当前版本 v1.18.0 · 开源地址 github.com/hailuo2456/LanYan",
+                    description = "当前版本 v1.19.0 · 开源地址 github.com/hailuo2456/LanYan",
                 ) {
                     OutlinedButton(
                         onClick = onCheckUpdate,

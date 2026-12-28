@@ -7,7 +7,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [ConversationEntity::class, MessageEntity::class, MessageOverflowEntity::class, MemoryEntity::class],
-    version = 11,
+    version = 12,
     exportSchema = true,
 )
 abstract class LanYanDatabase : RoomDatabase() {
@@ -154,6 +154,20 @@ abstract class LanYanDatabase : RoomDatabase() {
                     "UPDATE conversations SET outlinePrompt = substr(outlinePrompt, 1, ${LongMessageText.MAX_OUTLINE_PROMPT_CHARS}) " +
                         "WHERE length(outlinePrompt) > ${LongMessageText.MAX_OUTLINE_PROMPT_CHARS}",
                 )
+            }
+        }
+
+        /**
+         * 记录每轮请求的 token 用量。
+         *
+         * DeepSeek 的硬盘缓存命中价与未命中价差约 50 倍，光看「这次花了多少」分不清
+         * 是缓存没命中还是请求变长了；把命中/未命中的 token 数存下来才能定位。
+         */
+        val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE messages ADD COLUMN promptTokens INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE messages ADD COLUMN completionTokens INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE messages ADD COLUMN cacheHitTokens INTEGER NOT NULL DEFAULT 0")
             }
         }
     }

@@ -66,6 +66,12 @@ data class MessageEntity(
     @ColumnInfo(defaultValue = "''") val reasoning: String = "",
     /** 思考耗时（毫秒）。0 表示没有思考或未记录。 */
     @ColumnInfo(defaultValue = "0") val reasoningMillis: Long = 0,
+    /** 本轮请求的输入 token 数。0 表示服务端没返回用量。 */
+    @ColumnInfo(defaultValue = "0") val promptTokens: Int = 0,
+    /** 本轮请求的输出 token 数。 */
+    @ColumnInfo(defaultValue = "0") val completionTokens: Int = 0,
+    /** 输入里命中硬盘缓存的 token 数（DeepSeek 缓存命中价约为未命中价的 1/50）。 */
+    @ColumnInfo(defaultValue = "0") val cacheHitTokens: Int = 0,
     val senderConversationId: String? = null,
     val senderName: String? = null,
 )

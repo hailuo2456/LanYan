@@ -39,11 +39,53 @@ class MemoryEngineTest {
 
         val prepared = engine.prepare(conversation, messages, ApiSettings(memoryEnabled = false))
         val system = prepared.messages.first().content
+        val lastUser = prepared.messages.last()
 
-        assertTrue(system.contains("较早内容的完整记录"))
-        assertTrue(system.contains("# 主题"))
-        assertFalse(system.contains("旧版提示词"))
-        assertFalse(system.contains("【原文转录（节选）】"))
+        assertFalse("摘要不能进系统提示词，否则每次重写都会打废前缀缓存", system.contains("较早内容的完整记录"))
+        assertTrue("摘要应随本轮问题一起放在请求末尾", lastUser.content.contains("较早内容的完整记录"))
+        assertTrue(lastUser.content.contains("# 主题"))
+        assertFalse(lastUser.content.contains("旧版提示词"))
+        assertFalse(lastUser.content.contains("【原文转录（节选）】"))
+    }
+
+    /**
+     * 回归测试：摘要重写不能改变系统提示词。
+     *
+     * DeepSeek 的硬盘缓存按前缀匹配，系统提示词一变，整段历史的缓存全部失效
+     * （命中价与未命中价差约 50 倍）。摘要每 10~12 条消息就会重写一次，
+     * 所以它必须待在请求末尾，不能进系统提示词。
+     */
+    @Test
+    fun `rewriting the summary must not change the system prompt`() = runTest {
+        val engine = MemoryEngine(MemoryRepository(FakeMemoryDao()))
+        val messages = listOf(
+            MessageEntity(
+                id = "m1",
+                conversationId = "c1",
+                role = MessageRole.USER,
+                content = "问题",
+                status = DeliveryStatus.COMPLETE,
+                createdAt = 1,
+            ),
+        )
+
+        val before = engine.prepare(
+            ConversationEntity(id = "c1", title = "对话", summary = "旧摘要", summarizedMessageCount = 10),
+            messages,
+            ApiSettings(memoryEnabled = false),
+        )
+        val after = engine.prepare(
+            ConversationEntity(id = "c1", title = "对话", summary = "新摘要", summarizedMessageCount = 20),
+            messages,
+            ApiSettings(memoryEnabled = false),
+        )
+
+        assertEquals(
+            "摘要变化时系统提示词必须逐字不变，否则历史前缀缓存全部失效",
+            before.messages.first().content,
+            after.messages.first().content,
+        )
+        assertTrue("新摘要必须出现在请求里", after.messages.last().content.contains("新摘要"))
     }
 
     /** 长会话不能只剩 4 条原文：必须按「近期消息数」保留最近的原文。 */
@@ -72,8 +114,10 @@ class MemoryEngineTest {
         val history = prepared.messages.drop(1)
 
         assertEquals(12, history.size)
-        assertEquals("第 19 条", history.first().content)
-        assertEquals("第 30 条", history.last().content)
+        assertTrue(history.first().content.startsWith("第 19 条"))
+        // 摘要/大纲现在挂在最后一条用户消息末尾，原文本身必须一字不动。
+        assertTrue(history.last().content.startsWith("第 30 条"))
+        assertTrue("会话上下文应附在最后一条用户消息上", history.last().content.contains("系统提供的会话上下文"))
     }
 
     /**
@@ -136,12 +180,14 @@ class MemoryEngineTest {
             ),
         )
 
-        val system = engine.prepare(conversation, messages, ApiSettings(memoryEnabled = false))
-            .messages.first().content
+        val prepared = engine.prepare(conversation, messages, ApiSettings(memoryEnabled = false))
+        val system = prepared.messages.first().content
+        val lastUser = prepared.messages.last()
 
-        assertTrue(system.contains("可能已过期"))
-        assertTrue(system.contains("# 旧大纲"))
-        assertFalse("过期的旧大纲不能说成权威完整记录", system.contains("权威"))
+        assertFalse(system.contains("可能已过期"))
+        assertTrue(lastUser.content.contains("可能已过期"))
+        assertTrue(lastUser.content.contains("# 旧大纲"))
+        assertFalse("过期的旧大纲不能说成权威完整记录", lastUser.content.contains("权威"))
     }
 
     /** 附件预算从最新消息倒着分：旧的大附件不能把刚上传的附件挤掉。 */

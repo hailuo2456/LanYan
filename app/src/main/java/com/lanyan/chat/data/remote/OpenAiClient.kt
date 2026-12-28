@@ -4,6 +4,7 @@ import android.util.Base64
 import com.lanyan.chat.data.model.ApiSettings
 import com.lanyan.chat.data.model.PromptMessage
 import com.lanyan.chat.data.model.ReasoningParams
+import com.lanyan.chat.data.model.TokenUsage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
@@ -41,6 +42,8 @@ interface ModelGateway {
         onReasoning: (String) -> Unit = {},
         /** 输出因 max_tokens 用尽被截断时回调一次。 */
         onTruncatedNotice: () -> Unit = {},
+        /** 服务端返回 usage 时回调一次（本轮 token 用量）。 */
+        onUsage: (TokenUsage) -> Unit = {},
     ): String
 
     suspend fun complete(settings: ApiSettings, messages: List<PromptMessage>, maxTokens: Int = 600): String
@@ -69,6 +72,7 @@ class OpenAiClient(
         onDelta: (String) -> Unit,
         onReasoning: (String) -> Unit,
         onTruncatedNotice: () -> Unit,
+        onUsage: (TokenUsage) -> Unit,
     ): String = withContext(Dispatchers.IO) {
         try {
         val requestBody = ChatRequest(
@@ -77,6 +81,10 @@ class OpenAiClient(
             temperature = settings.temperature,
             maxTokens = settings.maxTokens,
             stream = true,
+            // 只有官方 DeepSeek 端点才请求流式 usage：部分第三方兼容网关遇到未知字段
+            // 会直接返回 400，而 usage 只是「锦上添花」的统计信息，
+            // 不能为了看缓存命中率把正常对话搞挂。
+            streamOptions = if (requestsStreamUsage(settings)) StreamOptionsDto() else null,
         )
         val reasoning = settings.reasoningPlan()
         val call = client.newCall(newRequest(settings, requestBody, reasoning))
@@ -90,6 +98,7 @@ class OpenAiClient(
                     throw IOException("无法解析模型响应：${it.message ?: "格式错误"}")
                 }
                 parsed.error?.let { throw IOException(it.message) }
+                parsed.usage?.let { onUsage(it.toTokenUsage()) }
                 val text = parsed.choices.firstOrNull()?.message?.text().orEmpty()
                 if (text.isNotEmpty()) onDelta(text)
                 return@withContext text
@@ -113,7 +122,7 @@ class OpenAiClient(
                     if (line.isEmpty()) {
                         // 事件分隔：把累积的 data 作为一个完整负载处理
                         if (pending.isNotEmpty()) {
-                            consumeSsePayload(pending.toString(), result, reasoningBuilder, onDelta, onReasoning, onTruncated, onFinish)
+                            consumeSsePayload(pending.toString(), result, reasoningBuilder, onDelta, onReasoning, onTruncated, onFinish, onUsage)
                             pending.clear()
                         }
                         continue
@@ -124,7 +133,7 @@ class OpenAiClient(
                     val payload = line.removePrefix("data:").trim()
                     if (payload == "[DONE]") {
                         if (pending.isNotEmpty()) {
-                            consumeSsePayload(pending.toString(), result, reasoningBuilder, onDelta, onReasoning, onTruncated, onFinish)
+                            consumeSsePayload(pending.toString(), result, reasoningBuilder, onDelta, onReasoning, onTruncated, onFinish, onUsage)
                             pending.clear()
                         }
                         sawDone = true
@@ -134,7 +143,7 @@ class OpenAiClient(
                     // 有些网关用单个换行分隔事件、不发空行。收到下一条 data 前先尝试把
                     // 已累积的 pending 当完整负载消费掉，避免整段被拼成非法 JSON 全部丢弃。
                     if (pending.isNotEmpty()) {
-                        val consumed = consumeSsePayload(pending.toString(), result, reasoningBuilder, onDelta, onReasoning, onTruncated, onFinish)
+                        val consumed = consumeSsePayload(pending.toString(), result, reasoningBuilder, onDelta, onReasoning, onTruncated, onFinish, onUsage)
                         if (consumed) pending.clear()
                     }
                     if (pending.isNotEmpty()) pending.append('\n')
@@ -143,7 +152,7 @@ class OpenAiClient(
                 }
                 // 流结束时可能还有未以空行收尾的负载
                 if (pending.isNotEmpty()) {
-                    consumeSsePayload(pending.toString(), result, reasoningBuilder, onDelta, onReasoning, onTruncated, onFinish)
+                    consumeSsePayload(pending.toString(), result, reasoningBuilder, onDelta, onReasoning, onTruncated, onFinish, onUsage)
                 }
             }
             if (truncated) onTruncatedNotice()
@@ -175,6 +184,7 @@ class OpenAiClient(
         onReasoning: (String) -> Unit,
         onTruncated: () -> Unit = {},
         onFinish: () -> Unit = {},
+        onUsage: (TokenUsage) -> Unit = {},
     ): Boolean {
         // 多行 data 按 SSE 规范用 \n 连接；某些实现会直接给完整 JSON，两种情况都能处理
         val candidate = payload.trim()
@@ -187,6 +197,7 @@ class OpenAiClient(
             ?: return false
 
         chunk.error?.let { throw IOException(it.message) }
+        chunk.usage?.let { onUsage(it.toTokenUsage()) }
         val choice = chunk.choices.firstOrNull()
         if (choice?.finishReason != null) onFinish()
         // finish_reason == "length" 表示输出被 max_tokens 截断，
@@ -311,6 +322,15 @@ class OpenAiClient(
         return IOException("请求失败（HTTP $code）：$message")
     }
 
+    /**
+     * 是否向服务端请求流式 usage。
+     *
+     * 只对官方 DeepSeek 端点开启：第三方兼容网关对未知字段的处理并不统一，
+     * 有的会直接返回 400，而 usage 只影响统计显示，不值得为此冒险。
+     */
+    private fun requestsStreamUsage(settings: ApiSettings): Boolean =
+        settings.baseUrl.contains("api.deepseek.com", ignoreCase = true)
+
     private companion object {
         val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         /** 单条 SSE 负载上限，防止异常/恶意代理无限拼接撑爆内存。 */
@@ -325,6 +345,13 @@ private data class ChatRequest(
     val temperature: Double,
     @SerialName("max_tokens") val maxTokens: Int,
     val stream: Boolean,
+    @SerialName("stream_options") val streamOptions: StreamOptionsDto? = null,
+)
+
+/** 让服务端在流式响应的最后一帧带上 usage。 */
+@Serializable
+private data class StreamOptionsDto(
+    @SerialName("include_usage") val includeUsage: Boolean = true,
 )
 
 @Serializable
@@ -390,7 +417,40 @@ private fun encodeImage(path: String): String? {
 @Serializable
 private data class StreamResponse(
     val choices: List<StreamChoice> = emptyList(),
+    val usage: UsageDto? = null,
     val error: ApiError? = null,
+)
+
+/**
+ * 服务端返回的 token 用量。
+ *
+ * DeepSeek 用 prompt_cache_hit_tokens / prompt_cache_miss_tokens 表示缓存命中情况，
+ * OpenAI 兼容实现则把命中数放在 prompt_tokens_details.cached_tokens 里，两种都接住。
+ */
+@Serializable
+private data class UsageDto(
+    @SerialName("prompt_tokens") val promptTokens: Int? = null,
+    @SerialName("completion_tokens") val completionTokens: Int? = null,
+    @SerialName("prompt_cache_hit_tokens") val cacheHitTokens: Int? = null,
+    @SerialName("prompt_cache_miss_tokens") val cacheMissTokens: Int? = null,
+    @SerialName("prompt_tokens_details") val promptTokensDetails: PromptTokensDetailsDto? = null,
+) {
+    fun toTokenUsage(): TokenUsage {
+        val hit = cacheHitTokens ?: promptTokensDetails?.cachedTokens ?: 0
+        val total = promptTokens ?: 0
+        val miss = cacheMissTokens ?: (total - hit).coerceAtLeast(0)
+        return TokenUsage(
+            promptTokens = if (total > 0) total else hit + miss,
+            completionTokens = completionTokens ?: 0,
+            cacheHitTokens = hit,
+            cacheMissTokens = miss,
+        )
+    }
+}
+
+@Serializable
+private data class PromptTokensDetailsDto(
+    @SerialName("cached_tokens") val cachedTokens: Int? = null,
 )
 
 @Serializable
@@ -422,6 +482,7 @@ private data class Delta(
 @Serializable
 private data class CompletionResponse(
     val choices: List<CompletionChoice> = emptyList(),
+    val usage: UsageDto? = null,
     val error: ApiError? = null,
 )
 

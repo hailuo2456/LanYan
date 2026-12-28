@@ -45,6 +45,11 @@ data class ArchiveMessage(
     /** 思考过程（仅展示，不计入上下文）；旧归档缺省为空。 */
     @SerialName("reasoning") val reasoning: String = "",
     @SerialName("reasoningMillis") val reasoningMillis: Long = 0,
+    /** 本轮请求的 token 用量；旧归档缺省为 0。 */
+    @SerialName("promptTokens") val promptTokens: Int = 0,
+    @SerialName("completionTokens") val completionTokens: Int = 0,
+    /** 输入里命中硬盘缓存的 token 数。 */
+    @SerialName("cacheHitTokens") val cacheHitTokens: Int = 0,
 )
 
 @Serializable

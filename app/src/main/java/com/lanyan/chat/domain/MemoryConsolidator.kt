@@ -61,6 +61,8 @@ class MemoryConsolidator(
     private val chatRepository: ChatRepository,
     private val modelGateway: ModelGateway,
     private val outlineTranscriptStore: OutlineTranscriptStore,
+    /** 读回长文本附件的正文：超长消息入库后只剩 500 字预览，摘要/大纲需要看全文。 */
+    private val attachmentReader: AttachmentReader = AttachmentReader.NONE,
 ) {
     suspend fun learnFromTurn(userText: String, conversationId: String): Int {
         val candidates = extract(userText, conversationId)
@@ -609,7 +611,17 @@ class MemoryConsolidator(
                 else -> ""
             }
         }
-        return "$speaker：$text"
+        // 超长正文入库时被转成自动附件，content 只剩 500 字预览。
+        // 不把附件全文读回来，摘要/大纲看到的就只是开头几百字，
+        // 「覆盖了全部消息」也就名不副实 —— 长消息的内容会整段丢失。
+        val expanded = expandedAttachmentText()
+        return if (expanded.isBlank()) "$speaker：$text" else "$speaker：$text\n$expanded"
+    }
+
+    /** 读回这条消息上的附件正文；单条消息有独立预算，避免一条巨长文件吃光整份转录。 */
+    private fun MessageEntity.expandedAttachmentText(): String {
+        if (attachmentPaths.isBlank()) return ""
+        return attachmentReader.expand(attachmentPaths, TRANSCRIPT_ATTACHMENT_CHARS)
     }
 
     /** 按字符数切分长转录，尽量在换行处断开。 */
@@ -701,6 +713,9 @@ class MemoryConsolidator(
         const val OUTLINE_MAX_TOKENS = 3072
         const val OUTLINE_CHUNK_MAX_TOKENS = 2048
         const val OUTLINE_MERGE_MAX_TOKENS = 3072
+
+        /** 单条消息在转录里能带回的附件正文上限（字符）。 */
+        const val TRANSCRIPT_ATTACHMENT_CHARS = 20_000
 
         /** 姓名候选里出现这些虚词/指示词时，说明抓到的是一句话而不是名字。 */
         const val NAME_REJECT_CHARS = "不的是吗呢吧啊了在有我你他她它谁怎么什么这个那个重点"

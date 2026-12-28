@@ -51,6 +51,7 @@ class AppContainer(context: android.content.Context) {
         LanYanDatabase.MIGRATION_8_9,
         LanYanDatabase.MIGRATION_9_10,
         LanYanDatabase.MIGRATION_10_11,
+        LanYanDatabase.MIGRATION_11_12,
     ).build()
 
     val settingsStore = SettingsStore(context)
@@ -70,12 +71,12 @@ class AppContainer(context: android.content.Context) {
         },
         removeAttachment = { path -> attachmentStorage.remove(path) },
     )
-    val memoryConsolidator = MemoryConsolidator(memoryRepository, chatRepository, modelGateway, outlineTranscriptStore)
+    val memoryConsolidator = MemoryConsolidator(memoryRepository, chatRepository, modelGateway, outlineTranscriptStore, AttachmentReader())
     val suggestionEngine = SuggestionEngine(modelGateway)
-    val chatExportService = ChatExportService(appContext, database, "1.18.0")
+    val chatExportService = ChatExportService(appContext, database, "1.19.0")
     val chatImportService = ChatImportService(appContext, database)
     val deepseekShareClient = DeepseekShareClient(appContext, database)
-    val updateChecker = UpdateChecker(currentVersionName = "1.18.0")
+    val updateChecker = UpdateChecker(currentVersionName = "1.19.0")
     val apkDownloader = com.lanyan.chat.data.update.ApkDownloader(appContext)
     val apkInstaller = com.lanyan.chat.data.update.ApkInstaller(appContext)
 }

@@ -1224,6 +1224,27 @@ private fun MessageItem(
                     Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (message.promptTokens > 0 || message.completionTokens > 0) {
+                        Text(
+                            buildString {
+                                if (message.promptTokens > 0) append("输入 ${message.promptTokens}")
+                                if (message.cacheHitTokens > 0) {
+                                    if (isNotEmpty()) append(" · ")
+                                    append("缓存命中 ${message.cacheHitTokens}")
+                                    if (message.promptTokens > 0) {
+                                        append("(${message.cacheHitTokens * 100 / message.promptTokens}%)")
+                                    }
+                                }
+                                if (message.completionTokens > 0) {
+                                    if (isNotEmpty()) append(" · ")
+                                    append("输出 ${message.completionTokens}")
+                                }
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 4.dp),
+                        )
+                    }
                     val memoryCount = message.usedMemoryIds.split(',').count { it.isNotBlank() }
                     if (memoryCount > 0 || message.usedSummary) {
                         Icon(Icons.Rounded.Memory, null, modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.primary)

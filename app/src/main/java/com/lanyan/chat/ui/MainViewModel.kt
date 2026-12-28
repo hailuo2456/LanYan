@@ -18,6 +18,7 @@ import com.lanyan.chat.data.model.MemoryCategory
 import com.lanyan.chat.data.model.MessageRole
 import com.lanyan.chat.data.model.PromptMessage
 import com.lanyan.chat.data.model.ThemeMode
+import com.lanyan.chat.data.model.TokenUsage
 import com.lanyan.chat.data.model.ThemeStyle
 import com.lanyan.chat.data.remote.completeResilient
 import com.lanyan.chat.data.repository.ChatRepository
@@ -63,6 +64,8 @@ data class MainUiState(
     val memoryOverride: Boolean? = null,
     val notice: String? = null,
     val archiving: Boolean = false,
+    /** 导入过程中的阶段提示（拉取内容 / 整理历史）。 */
+    val importStage: String? = null,
     val checkingUpdate: Boolean = false,
     val updateInfo: UpdateChecker.UpdateResult? = null,
     /** 更新包下载进度 0..1；null 表示未在下载。 */
@@ -311,6 +314,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                         _uiState.update { state -> state.copy(messages = state.messages.replaceById(snapshot)) }
                     }
                 }
+                var usage = TokenUsage()
                 val answer = container.modelGateway.streamChat(
                     effectiveSettings,
                     prompt.messages,
@@ -326,6 +330,9 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                     onTruncatedNotice = {
                         truncationWarning = TRUNCATION_HINT
                     },
+                    onUsage = { reported ->
+                        usage = reported
+                    },
                 )
                 if (reasoningStartedAt > 0L) {
                     reasoningMillis = System.currentTimeMillis() - reasoningStartedAt
@@ -337,6 +344,9 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                         reasoning = reasoningBuffer.toString(),
                         reasoningMillis = reasoningMillis,
                         errorText = truncationWarning,
+                        promptTokens = usage.promptTokens,
+                        completionTokens = usage.completionTokens,
+                        cacheHitTokens = usage.cacheHitTokens,
                     ),
                 )
                 if (truncationWarning != null) showNotice(truncationWarning!!)
@@ -483,6 +493,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                         _uiState.update { state -> state.copy(messages = state.messages.replaceById(snapshot)) }
                     }
                 }
+                var usage = TokenUsage()
                 val answer = container.modelGateway.streamChat(
                     effective,
                     prompt.messages,
@@ -498,6 +509,9 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                     onTruncatedNotice = {
                         truncationWarning = TRUNCATION_HINT
                     },
+                    onUsage = { reported ->
+                        usage = reported
+                    },
                 )
                 if (reasoningStartedAt > 0L) {
                     reasoningMillis = System.currentTimeMillis() - reasoningStartedAt
@@ -509,6 +523,9 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                         reasoning = reasoningBuffer.toString(),
                         reasoningMillis = reasoningMillis,
                         errorText = truncationWarning,
+                        promptTokens = usage.promptTokens,
+                        completionTokens = usage.completionTokens,
+                        cacheHitTokens = usage.cacheHitTokens,
                     ),
                 )
                 if (truncationWarning != null) showNotice(truncationWarning!!)
@@ -1472,12 +1489,6 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
             try {
                 val result = container.deepseekShareClient.import(link)
                 val auto = _uiState.value.settings.autoOrganizeMemory
-                showNotice(
-                    "已从 DeepSeek 导入「${result.title}」，共 ${result.messageCount} 条消息" +
-                        if (auto) "，正在后台整理…" else "",
-                )
-                selectConversation(result.conversationId)
-                // 之前这里只导入消息，没有触发大纲维护；现在和普通对话一样自动整理。
                 // 后台整理跟着这个会话绑定的模型走，而不是设置页当前选中的模型。
                 val currentSettings = _uiState.value.settings
                 var importedConversation = container.chatRepository.getConversation(result.conversationId)
@@ -1490,12 +1501,28 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                         importedConversation = importedConversation?.copy(modelProfileId = profileId)
                     }
                 }
-                scheduleMaintenance(
-                    result.conversationId,
-                    "",
-                    currentSettings.withProfile(currentSettings.resolveConversationProfile(importedConversation?.modelProfileId)),
-                    forceSummary = false,
+                val effective = currentSettings.withProfile(
+                    currentSettings.resolveConversationProfile(importedConversation?.modelProfileId),
                 )
+                // 先把摘要/大纲建好，再打开对话。
+                // 以前是丢进后台任务就返回：用户导入完马上发消息的话，第一轮模型只看得见
+                // 最后 12 条原文 —— 等于刚迁移完就失忆。
+                if (auto) {
+                    _uiState.update { it.copy(importStage = "正在整理历史（摘要/大纲）…") }
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            container.memoryConsolidator.summarizeIfNeeded(result.conversationId, effective)
+                        }
+                        runCatching {
+                            container.memoryConsolidator.generateOutlineIfNeeded(result.conversationId, effective)
+                        }
+                    }
+                }
+                showNotice(
+                    "已从 DeepSeek 导入「${result.title}」，共 ${result.messageCount} 条消息" +
+                        if (auto) "，历史已整理" else "",
+                )
+                selectConversation(result.conversationId)
             } catch (error: Exception) {
                 showNotice(error.message ?: "解析分享链接失败")
             } finally {

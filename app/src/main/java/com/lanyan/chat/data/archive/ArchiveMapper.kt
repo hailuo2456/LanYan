@@ -56,6 +56,9 @@ object ArchiveMapper {
                 senderName = message.senderName,
                 reasoning = message.reasoning,
                 reasoningMillis = message.reasoningMillis,
+                promptTokens = message.promptTokens,
+                completionTokens = message.completionTokens,
+                cacheHitTokens = message.cacheHitTokens,
             )
         },
     )
@@ -110,6 +113,9 @@ object ArchiveMapper {
                 senderName = message.senderName,
                 reasoning = message.reasoning,
                 reasoningMillis = message.reasoningMillis,
+                promptTokens = message.promptTokens,
+                completionTokens = message.completionTokens,
+                cacheHitTokens = message.cacheHitTokens,
             )
         }
         return conversation to messages
