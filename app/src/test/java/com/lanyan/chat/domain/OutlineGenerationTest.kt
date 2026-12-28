@@ -391,4 +391,69 @@ class OutlineGenerationTest {
         assertTrue(failed)
         assertEquals("全部失败时不应覆盖旧大纲", "", conversationDao.get("c1")!!.summary)
     }
+
+    private fun addMoreRounds(startIndex: Int, rounds: Int) {
+        repeat(rounds) { offset ->
+            val index = startIndex + offset
+            messageDao.rows += MessageEntity(
+                id = "u$index",
+                conversationId = "c1",
+                role = MessageRole.USER,
+                content = "用户问题 $index",
+                createdAt = index * 2L,
+            )
+            messageDao.rows += MessageEntity(
+                id = "a$index",
+                conversationId = "c1",
+                role = MessageRole.ASSISTANT,
+                content = "助手回答 $index",
+                createdAt = index * 2L + 1,
+            )
+        }
+    }
+
+    /**
+     * 回归测试：大纲刷新必须是增量的。
+     *
+     * 旧实现每新增 10 条消息就把整段对话的转录重新分块送进模型，输入成本随对话长度
+     * 线性上涨 —— 长会话里这部分开销远超正常对话本身。刷新只应送「上次没覆盖的新消息」。
+     */
+    @Test
+    fun `outline refresh only sends messages not covered yet`() = runTest {
+        prepareConversation()
+        addRounds(31)
+        assertTrue(consolidator.generateOutlineIfNeeded("c1", ApiSettings()))
+        assertEquals(62 - 4, conversationDao.get("c1")!!.summarizedMessageCount)
+
+        addMoreRounds(31, 6)
+        val callsBeforeRefresh = gateway.calls.size
+
+        assertTrue(consolidator.generateOutlineIfNeeded("c1", ApiSettings()))
+
+        val refreshPrompts = gateway.calls
+            .drop(callsBeforeRefresh)
+            .joinToString("\n") { call -> call.joinToString("\n") { it.content } }
+        assertFalse(
+            "刷新时不应重读早已被大纲覆盖的最早消息",
+            refreshPrompts.contains("用户问题 0"),
+        )
+        assertTrue("刷新必须包含新增的消息", refreshPrompts.contains("用户问题 31"))
+        assertEquals(74 - 4, conversationDao.get("c1")!!.summarizedMessageCount)
+    }
+
+    /** 回归测试：分块失败时不能把没被大纲覆盖的消息算进 summarizedMessageCount。 */
+    @Test
+    fun `failed outline chunk does not advance past uncovered messages`() = runTest {
+        prepareConversation()
+        addLongRounds(31)
+        gateway.failChunkNumbers = setOf(1)
+
+        assertTrue(consolidator.generateOutlineIfNeeded("c1", ApiSettings(), force = true))
+
+        assertEquals(
+            "第 1 段失败时不能声称覆盖了任何消息",
+            0,
+            conversationDao.get("c1")!!.summarizedMessageCount,
+        )
+    }
 }

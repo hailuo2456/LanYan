@@ -237,6 +237,48 @@ class MemoryConsolidatorTest {
         assertEquals(20, conversationDao.get("c1")!!.summarizedMessageCount)
     }
 
+    /**
+     * 回归测试：摘要必须覆盖「本次要折叠的全部消息」。
+     *
+     * 旧实现把待摘要文本 .take(12_000) 硬截断，却把 summarizedMessageCount 写成 end。
+     * 于是「开头 1.2 万字符之外、最后 contextMessages 条原文之前」那一整段既不在摘要里、
+     * 也不在原文里，而且后续摘要只从 end 往后推进，那个洞永远补不上 —— 用户反馈的
+     * 「迁移过来就记不起最近聊的内容」正是这个洞。
+     */
+    @Test
+    fun `summary must cover the whole range not just the first 12000 chars`() = runTest {
+        conversation(id = "c1")
+        repeat(20) { index ->
+            messageDao.upsert(turn("c1", index, content = "消息$index-" + "填".repeat(2000)))
+        }
+
+        assertTrue(consolidator.summarizeIfNeeded("c1", ApiSettings()))
+
+        val prompts = gateway.calls.joinToString("\n") { call -> call.joinToString("\n") { it.content } }
+        assertTrue("摘要输入应包含最早的消息", prompts.contains("消息0-"))
+        assertTrue(
+            "摘要输入必须覆盖到最后一条被折叠的消息（旧的 12000 字符截断会漏掉它）",
+            prompts.contains("消息15-"),
+        )
+        assertEquals(16, conversationDao.get("c1")!!.summarizedMessageCount)
+    }
+
+    /** 回归测试：某个分块失败时，不能把没被摘要覆盖的消息算进 summarizedMessageCount。 */
+    @Test
+    fun `failed summary chunk must not advance the covered count`() = runTest {
+        conversation(id = "c1")
+        repeat(20) { index ->
+            messageDao.upsert(turn("c1", index, content = "消息$index-" + "填".repeat(2000)))
+        }
+        gateway.failChunkNumbers = setOf(1)
+
+        assertTrue(consolidator.summarizeIfNeeded("c1", ApiSettings()))
+
+        val stored = conversationDao.get("c1")!!
+        assertEquals("第 1 段失败时不能声称覆盖了任何消息", 0, stored.summarizedMessageCount)
+        assertTrue("已成功分块的要点仍应保留下来", stored.summary.isNotBlank())
+    }
+
     private suspend fun conversation(id: String) = com.lanyan.chat.data.local.ConversationEntity(
         id = id,
         title = "测试会话",
