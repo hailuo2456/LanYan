@@ -51,6 +51,11 @@ interface ConversationDao {
     @Query("UPDATE conversations SET modelProfileId = :profileId WHERE id = :id")
     suspend fun setModelProfile(id: String, profileId: String?)
 
+    /** 会话级思考强度；传 null 表示沿用模型配置的默认。 */
+    @Query("UPDATE conversations SET reasoningEffort = :effort WHERE id = :id")
+    suspend fun setReasoningEffort(id: String, effort: String?)
+
+
     /**
      * 给还没绑定模型的旧会话补上绑定。
      *

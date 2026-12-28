@@ -29,6 +29,13 @@ data class ConversationEntity(
     @ColumnInfo(defaultValue = "0") val isGroup: Boolean = false,
     @ColumnInfo(defaultValue = "''") val memberIds: String = "",
     val modelProfileId: String? = null,
+    /**
+     * 会话级思考强度。
+     *
+     * null 表示沿用模型配置的默认；其余存 [com.lanyan.chat.data.model.ReasoningEffort] 的枚举名。
+     * 对话开始之后也能改，改完下一轮就生效。
+     */
+    val reasoningEffort: String? = null,
 )
 
 @Entity(

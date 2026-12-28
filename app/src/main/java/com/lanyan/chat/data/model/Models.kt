@@ -24,6 +24,14 @@ data class ApiSettings(
     val customThemeJson: String = "",
     val profiles: List<ModelProfile> = emptyList(),
     val activeProfileId: String? = null,
+    /**
+     * 会话级思考强度覆盖。
+     *
+     * 思考强度本来挂在 [ModelProfile] 上（每个模型槽一份），但顶栏改的是
+     * 「这条对话多想一点」，不该把同模型的其他对话一起改掉。
+     * null 表示沿用模型配置的默认；这个值只随请求传递，不落设置。
+     */
+    val reasoningEffortOverride: ReasoningEffort? = null,
     val groupModeEnabled: Boolean = false,
     /** 首页是否显示 AI 推荐的提问与「换一批」按钮。 */
     val suggestionsEnabled: Boolean = true,
@@ -50,9 +58,14 @@ data class ApiSettings(
             ?: profiles.firstOrNull()
     }
 
-    /** 生成真正用于请求的设置副本。 */
-    fun withProfile(profile: ModelProfile?): ApiSettings {
-        if (profile == null) return this
+    /**
+     * 生成真正用于请求的设置副本。
+     *
+     * [reasoningEffort] 是会话级的思考强度覆盖：请求时用它盖住 profile 上的值，
+     * 这样顶栏改强度只影响当前这条对话。
+     */
+    fun withProfile(profile: ModelProfile?, reasoningEffort: ReasoningEffort? = null): ApiSettings {
+        if (profile == null) return copy(reasoningEffortOverride = reasoningEffort)
         return copy(
             baseUrl = profile.baseUrl.ifBlank { baseUrl },
             apiKey = profile.apiKey,
@@ -61,6 +74,7 @@ data class ApiSettings(
             // activeProfileId 指向本次使用的 profile，它会永远拿「当前激活」的那个，
             // 会话绑定别的模型或群组逐成员切换时，会把 A 家的思考参数发给 B 家。
             activeProfileId = profile.id,
+            reasoningEffortOverride = reasoningEffort,
         )
     }
 
@@ -73,7 +87,8 @@ data class ApiSettings(
     fun reasoningPlan(): ReasoningParams.Plan {
         val profile = resolveProfile()
         val modelName = profile?.modelName?.ifBlank { model } ?: model
-        val effort = profile?.reasoningEffort ?: ReasoningEffort.DEFAULT
+        // 会话级覆盖优先于模型配置的默认值。
+        val effort = reasoningEffortOverride ?: profile?.reasoningEffort ?: ReasoningEffort.DEFAULT
         val style = profile?.reasoningStyle ?: ReasoningStyle.AUTO
         return ReasoningParams.plan(modelName, effort, style)
     }
@@ -115,6 +130,16 @@ enum class ReasoningEffort(val label: String) {
     MEDIUM("中"),
     HIGH("高"),
 }
+
+/**
+ * 解析会话表里存的思考强度枚举名。
+ *
+ * 认不出来（老数据、手改过的文件）就返回 null —— 退回「沿用模型配置的默认」，
+ * 而不是让整条对话发不出请求。
+ */
+fun parseReasoningEffort(raw: String?): ReasoningEffort? =
+    raw?.let { name -> ReasoningEffort.entries.firstOrNull { it.name == name } }
+
 
 /**
  * 思考强度的传输方式。

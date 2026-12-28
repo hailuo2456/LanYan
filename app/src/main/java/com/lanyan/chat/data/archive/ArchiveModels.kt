@@ -72,6 +72,8 @@ data class ArchiveConversation(
     @SerialName("memberIds") val memberIds: String = "",
     /** 模型配置 id 属于本机设置，跨设备没有意义，导入时一律清空。 */
     @SerialName("modelProfileId") val modelProfileId: String? = null,
+    /** 会话级思考强度；旧归档缺省为空（沿用模型配置默认）。 */
+    @SerialName("reasoningEffort") val reasoningEffort: String? = null,
     @SerialName("messages") val messages: List<ArchiveMessage> = emptyList(),
 )
 

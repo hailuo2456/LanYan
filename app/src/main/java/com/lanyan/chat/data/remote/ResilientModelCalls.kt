@@ -30,6 +30,9 @@ suspend fun ModelGateway.completeResilient(
     // 后台摘要/大纲不需要深度思考；把 profile 里的思考强度在副本里归零。
     val baseSettings = settings.copy(
         temperature = 0.2,
+        // 会话级覆盖也要清掉：后台任务不沿用思考强度，
+        // 否则思考内容会先吃掉输出额度，摘要/大纲就只剩思考没有正文。
+        reasoningEffortOverride = null,
         profiles = settings.profiles.map { it.copy(reasoningEffort = ReasoningEffort.DEFAULT) },
     )
     val ceiling = settings.maxTokens.coerceAtLeast(maxTokens).coerceAtLeast(1)

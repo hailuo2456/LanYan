@@ -81,10 +81,12 @@ class ChatRepository(
     suspend fun createConversation(
         firstMessage: String,
         modelProfileId: String? = null,
+        reasoningEffort: String? = null,
     ): ConversationEntity {
         val conversation = ConversationEntity(
             title = firstMessage.lineSequence().first().take(32),
             modelProfileId = modelProfileId,
+            reasoningEffort = reasoningEffort,
         )
         conversationDao.upsert(conversation)
         return conversation
@@ -106,6 +108,11 @@ class ChatRepository(
 
     suspend fun setConversationModel(id: String, profileId: String?) =
         conversationDao.setModelProfile(id, profileId)
+
+    /** 改这条对话的思考强度；null 表示沿用模型配置的默认。 */
+    suspend fun setConversationReasoningEffort(id: String, effort: String?) =
+        conversationDao.setReasoningEffort(id, effort)
+
 
     /** 给还没绑定模型的旧会话补绑定；只补 null 的，已有绑定的会话不动。 */
     suspend fun bindUnboundConversations(profileId: String) =

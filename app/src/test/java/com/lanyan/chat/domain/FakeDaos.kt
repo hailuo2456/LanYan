@@ -60,6 +60,9 @@ class FakeConversationDao : ConversationDao {
     override suspend fun setModelProfile(id: String, profileId: String?) =
         edit(id) { it.copy(modelProfileId = profileId) }
 
+    override suspend fun setReasoningEffort(id: String, effort: String?) =
+        edit(id) { it.copy(reasoningEffort = effort) }
+
     override suspend fun bindUnboundModel(profileId: String) {
         rows.indices.forEach { index ->
             if (rows[index].modelProfileId == null) {

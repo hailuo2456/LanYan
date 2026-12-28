@@ -17,6 +17,8 @@ import com.lanyan.chat.data.model.DeliveryStatus
 import com.lanyan.chat.data.model.MemoryCategory
 import com.lanyan.chat.data.model.MessageRole
 import com.lanyan.chat.data.model.PromptMessage
+import com.lanyan.chat.data.model.ReasoningEffort
+import com.lanyan.chat.data.model.parseReasoningEffort
 import com.lanyan.chat.data.model.ThemeMode
 import com.lanyan.chat.data.model.TokenUsage
 import com.lanyan.chat.data.model.ThemeStyle
@@ -61,6 +63,8 @@ data class MainUiState(
     val draftUserAvatar: String? = null,
     val draftSystemPrompt: String? = null,
     val draftModelProfileId: String? = null,
+    /** 草稿（首页新建对话）选的思考强度；null 表示沿用模型配置的默认。 */
+    val draftReasoningEffort: ReasoningEffort? = null,
     val memoryOverride: Boolean? = null,
     val notice: String? = null,
     val archiving: Boolean = false,
@@ -240,6 +244,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                     ?: container.chatRepository.createConversation(
                         messageText.ifBlank { "图片对话" },
                         chosenModel,
+                        draft.draftReasoningEffort?.name,
                     ).also { created ->
                         if (draft.draftAiAvatar != null) {
                             container.chatRepository.setConversationAiAvatar(created.id, draft.draftAiAvatar)
@@ -257,6 +262,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                                 draftUserAvatar = null,
                                 draftSystemPrompt = null,
                                 draftModelProfileId = null,
+                                draftReasoningEffort = null,
                             )
                         }
                     }
@@ -278,6 +284,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 }
                 val effectiveSettings = settings.withProfile(
                     settings.resolveConversationProfile(refreshedConversation.modelProfileId),
+                    parseReasoningEffort(refreshedConversation.reasoningEffort),
                 ).copy(memoryEnabled = _uiState.value.memoryOverride ?: settings.memoryEnabled)
                 // 记忆检索与附件读取是 CPU / IO 工作，不要占用主线程
                 val prompt = withContext(Dispatchers.IO) {
@@ -447,6 +454,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 val memoryEnabled = _uiState.value.memoryOverride ?: baseSettings.memoryEnabled
                 val effective = baseSettings.withProfile(
                     baseSettings.resolveConversationProfile(conversation.modelProfileId),
+                    parseReasoningEffort(conversation.reasoningEffort),
                 ).copy(memoryEnabled = memoryEnabled)
                 // 删除后的消息就是“原消息之前的内容 + 编辑后的这条”，不必再全量读一遍数据库
                 val remaining = all.subList(0, index) + edited
@@ -900,6 +908,29 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch(Dispatchers.IO) { container.settingsStore.setActiveProfile(profileId) }
     }
 
+    /**
+     * 改「下一个新对话」的思考强度。
+     *
+     * 草稿阶段选的强度在会话创建的那一刻写进会话，之后就跟着这条对话走。
+     */
+    fun selectDraftReasoningEffort(effort: ReasoningEffort?) {
+        _uiState.update { it.copy(draftReasoningEffort = effort) }
+    }
+
+    /**
+     * 改当前这条对话的思考强度。
+     *
+     * 对话开始之后也能改：模型在开始后是锁定的，但强度不是 ——
+     * 「想让这条多想一会儿」不用换模型、也不用重建对话，改完下一轮就生效。
+     * null 表示沿用模型配置里的默认档位。
+     */
+    fun setConversationReasoningEffort(conversationId: String, effort: ReasoningEffort?) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { container.chatRepository.setConversationReasoningEffort(conversationId, effort?.name) }
+                .onFailure { showNotice(it.message ?: "思考强度保存失败") }
+        }
+    }
+
     fun setGroupMode(enabled: Boolean) {
         viewModelScope.launch { container.settingsStore.setGroupMode(enabled) }
     }
@@ -1028,7 +1059,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         for (member in members) {
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
             val profile = settings.resolveConversationProfile(member.modelProfileId ?: group.modelProfileId)
-            val effective = settings.withProfile(profile)
+            val effective = settings.withProfile(profile, parseReasoningEffort(group.reasoningEffort))
             val history = container.chatRepository.currentMessages(group.id)
             val prompt = buildGroupPrompt(group, member, history, effective)
             val assistant = MessageEntity(

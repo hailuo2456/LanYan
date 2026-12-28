@@ -125,6 +125,9 @@ import com.lanyan.chat.data.local.ConversationEntity
 import com.lanyan.chat.data.local.MessageEntity
 import com.lanyan.chat.data.model.DeliveryStatus
 import com.lanyan.chat.data.model.MessageRole
+import com.lanyan.chat.data.model.ReasoningEffort
+import com.lanyan.chat.data.model.ReasoningStyle
+import com.lanyan.chat.data.model.parseReasoningEffort
 import com.lanyan.chat.domain.SuggestionEngine
 import com.lanyan.chat.ui.MainUiState
 import com.lanyan.chat.ui.theme.LocalAppStyle
@@ -134,6 +137,7 @@ import com.lanyan.chat.ui.components.ConversationSettingsDialog
 import com.lanyan.chat.ui.components.MessageContent
 import com.lanyan.chat.ui.components.ModelBrand
 import com.lanyan.chat.ui.components.ModelBrandBadge
+import com.lanyan.chat.ui.components.ReasoningEffortChip
 import com.lanyan.chat.ui.components.splitForDisplay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -158,6 +162,8 @@ fun ChatScreen(
     onClearDraftAvatar: (Boolean) -> Unit,
     onSaveDraftPrompt: (String) -> Unit,
     onSelectDraftModel: (String?) -> Unit,
+    /** 顶栏改思考强度：null 表示跟随模型设置里的默认档位。 */
+    onSelectReasoningEffort: (ReasoningEffort?) -> Unit,
     onCreateGroup: (List<String>) -> Unit,
     onEditMessage: (String, String) -> Unit,
     onToggleMemory: () -> Unit,
@@ -202,6 +208,7 @@ fun ChatScreen(
                     onClearDraftAvatar = onClearDraftAvatar,
                     onSaveDraftPrompt = onSaveDraftPrompt,
                     onSelectDraftModel = onSelectDraftModel,
+                    onSelectReasoningEffort = onSelectReasoningEffort,
                     onCreateGroup = onCreateGroup,
                     onEditMessage = onEditMessage,
                     onToggleMemory = onToggleMemory,
@@ -257,6 +264,7 @@ fun ChatScreen(
                     onClearDraftAvatar = onClearDraftAvatar,
                     onSaveDraftPrompt = onSaveDraftPrompt,
                     onSelectDraftModel = onSelectDraftModel,
+                    onSelectReasoningEffort = onSelectReasoningEffort,
                     onCreateGroup = onCreateGroup,
                     onEditMessage = onEditMessage,
                     onToggleMemory = onToggleMemory,
@@ -283,6 +291,8 @@ private fun ChatContent(
     onClearDraftAvatar: (Boolean) -> Unit,
     onSaveDraftPrompt: (String) -> Unit,
     onSelectDraftModel: (String?) -> Unit,
+    /** 顶栏改思考强度：null 表示跟随模型设置里的默认档位。 */
+    onSelectReasoningEffort: (ReasoningEffort?) -> Unit,
     onCreateGroup: (List<String>) -> Unit,
     onEditMessage: (String, String) -> Unit,
     onToggleMemory: () -> Unit,
@@ -427,6 +437,18 @@ private fun ChatContent(
     val canSwitchModel = state.settings.profiles.size >= 2 && !isGroup
     val activeModelName = activeProfile?.modelName?.takeIf { it.isNotBlank() } ?: state.settings.model
     val modelBrand = if (isGroup) ModelBrand.GENERIC else ModelBrand.detect(activeModelName)
+    // 思考强度是「这条对话」的配置：对话开始之后也能改，改完下一轮就生效。
+    // 草稿阶段选的值会在会话创建那一刻写进去；已有对话直接改会话自己的那一份。
+    val effortProfile = activeProfile
+    val effortOverride = if (currentConversation != null) {
+        parseReasoningEffort(currentConversation.reasoningEffort)
+    } else {
+        state.draftReasoningEffort
+    }
+    val effort = effortOverride ?: effortProfile?.reasoningEffort ?: ReasoningEffort.DEFAULT
+    val effortModelName = effortProfile?.modelName?.takeIf { it.isNotBlank() } ?: state.settings.model
+    val effortStyle = effortProfile?.reasoningStyle ?: ReasoningStyle.AUTO
+    val showEffortChip = effortProfile != null && !isGroup
     val onModelClick: () -> Unit = {
         if (state.currentConversationId != null) {
             showModelLocked = true
@@ -513,27 +535,38 @@ private fun ChatContent(
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .then(if (canSwitchModel) Modifier.clickable { onModelClick() } else Modifier)
-                                .padding(horizontal = 4.dp),
-                        ) {
-                            ModelBrandBadge(modelBrand, size = 15.dp, contentDescription = null)
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                modelLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            if (canSwitchModel) {
-                                Icon(
-                                    Icons.Rounded.ChevronRight,
-                                    contentDescription = "切换模型",
-                                    modifier = Modifier.size(12.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .then(if (canSwitchModel) Modifier.clickable { onModelClick() } else Modifier)
+                                    .padding(horizontal = 4.dp),
+                            ) {
+                                ModelBrandBadge(modelBrand, size = 15.dp, contentDescription = null)
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    modelLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (canSwitchModel) {
+                                    Icon(
+                                        Icons.Rounded.ChevronRight,
+                                        contentDescription = "切换模型",
+                                        modifier = Modifier.size(12.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            if (showEffortChip) {
+                                ReasoningEffortChip(
+                                    effort = effort,
+                                    inheritsProfile = effortOverride == null,
+                                    modelName = effortModelName,
+                                    style = effortStyle,
+                                    onSelect = { onSelectReasoningEffort(it) },
                                 )
                             }
                         }
@@ -567,28 +600,39 @@ private fun ChatContent(
                         fontWeight = FontWeight.Medium,
                         modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
                     )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(100))
-                            .then(if (canSwitchModel) Modifier.clickable { onModelClick() } else Modifier)
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                    ) {
-                        ModelBrandBadge(modelBrand, size = 18.dp, contentDescription = null)
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            modelLabel,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        if (canSwitchModel) {
-                            Icon(
-                                Icons.Rounded.ChevronRight,
-                                contentDescription = "切换模型",
-                                modifier = Modifier.size(14.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(100))
+                                .then(if (canSwitchModel) Modifier.clickable { onModelClick() } else Modifier)
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                        ) {
+                            ModelBrandBadge(modelBrand, size = 18.dp, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                modelLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (canSwitchModel) {
+                                Icon(
+                                    Icons.Rounded.ChevronRight,
+                                    contentDescription = "切换模型",
+                                    modifier = Modifier.size(14.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        if (showEffortChip) {
+                            ReasoningEffortChip(
+                                effort = effort,
+                                inheritsProfile = effortOverride == null,
+                                modelName = effortModelName,
+                                style = effortStyle,
+                                onSelect = { onSelectReasoningEffort(it) },
                             )
                         }
                     }

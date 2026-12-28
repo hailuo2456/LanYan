@@ -34,6 +34,7 @@ object ArchiveMapper {
         isGroup = conversation.isGroup,
         memberIds = conversation.memberIds,
         modelProfileId = conversation.modelProfileId,
+        reasoningEffort = conversation.reasoningEffort,
         messages = messages.map { message ->
             ArchiveMessage(
                 id = message.id,
@@ -93,6 +94,7 @@ object ArchiveMapper {
             isGroup = archive.isGroup,
             memberIds = archive.memberIds,
             modelProfileId = if (clearModelProfile) null else archive.modelProfileId,
+            reasoningEffort = archive.reasoningEffort,
         )
         val messages = archive.messages.mapIndexed { index, message ->
             MessageEntity(

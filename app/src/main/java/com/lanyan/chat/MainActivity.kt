@@ -79,6 +79,14 @@ class MainActivity : ComponentActivity() {
                                 onClearDraftAvatar = mainViewModel::clearDraftAvatar,
                                 onSaveDraftPrompt = mainViewModel::updateDraftPrompt,
                                 onSelectDraftModel = mainViewModel::selectDraftModel,
+                                onSelectReasoningEffort = { effort ->
+                                    val conversationId = state.currentConversationId
+                                    if (conversationId != null) {
+                                        mainViewModel.setConversationReasoningEffort(conversationId, effort)
+                                    } else {
+                                        mainViewModel.selectDraftReasoningEffort(effort)
+                                    }
+                                },
                                 onCreateGroup = mainViewModel::createGroup,
                                 onEditMessage = mainViewModel::editUserMessage,
                                 onToggleMemory = mainViewModel::toggleMemoryOverride,

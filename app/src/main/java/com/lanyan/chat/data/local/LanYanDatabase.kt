@@ -7,7 +7,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [ConversationEntity::class, MessageEntity::class, MessageOverflowEntity::class, MemoryEntity::class],
-    version = 12,
+    version = 13,
     exportSchema = true,
 )
 abstract class LanYanDatabase : RoomDatabase() {
@@ -168,6 +168,18 @@ abstract class LanYanDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE messages ADD COLUMN promptTokens INTEGER NOT NULL DEFAULT 0")
                 db.execSQL("ALTER TABLE messages ADD COLUMN completionTokens INTEGER NOT NULL DEFAULT 0")
                 db.execSQL("ALTER TABLE messages ADD COLUMN cacheHitTokens INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        /**
+         * 会话级思考强度。
+         *
+         * 顶栏可以在「当前对话」上单独改思考强度，不必把整个模型槽的默认值改掉，
+         * 也就不会把同模型的其他对话一起改掉。
+         */
+        val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE conversations ADD COLUMN reasoningEffort TEXT")
             }
         }
     }
