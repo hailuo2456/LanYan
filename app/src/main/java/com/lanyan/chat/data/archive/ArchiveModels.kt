@@ -64,6 +64,8 @@ data class ArchiveConversation(
     @SerialName("transcript") val transcript: String = "",
     /** 注入系统提示词的大纲上下文；旧归档缺省为空。 */
     @SerialName("outlinePrompt") val outlinePrompt: String = "",
+    /** 历史提示词是否由用户手动改过；旧归档缺省为 false（自动生成）。 */
+    @SerialName("outlinePromptCustom") val outlinePromptCustom: Boolean = false,
     @SerialName("autoTitled") val autoTitled: Boolean = false,
     @SerialName("aiAvatar") val aiAvatar: String? = null,
     @SerialName("userAvatar") val userAvatar: String? = null,

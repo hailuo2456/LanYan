@@ -89,6 +89,8 @@ fun ConversationDrawer(
     onSetAvatar: (String, Bitmap, Boolean) -> Unit,
     onClearAvatar: (String, Boolean) -> Unit,
     onSavePrompt: (String, String) -> Unit,
+    /** 用户手改注入的历史提示词（会话 id, 新内容）。 */
+    onSaveHistoryPrompt: (String, String) -> Unit,
     onOpenSettings: () -> Unit,
     onOpenMemories: () -> Unit,
     onRegenerateOutline: (String) -> Unit,
@@ -316,10 +318,13 @@ fun ConversationDrawer(
                 aiAvatarPath = conversation.aiAvatarPath,
                 userAvatarPath = conversation.userAvatarPath,
                 prompt = conversation.systemPrompt.orEmpty(),
+                historyPrompt = conversation.outlinePrompt,
+                historyPromptCustom = conversation.outlinePromptCustom,
                 onDismiss = { configuringId = null },
                 onSetAvatar = { bitmap, isUser -> onSetAvatar(id, bitmap, isUser) },
                 onClearAvatar = { isUser -> onClearAvatar(id, isUser) },
                 onSavePrompt = { prompt -> onSavePrompt(id, prompt) },
+                onSaveHistoryPrompt = { text -> onSaveHistoryPrompt(id, text) },
             )
         }
     }
@@ -400,10 +405,11 @@ private fun ConversationOutlineDialog(
         transcriptLoading = false
     }
 
-    val promptContent = if (outlineMode) {
-        buildOutlineContextPrompt(conversation.summary)
-    } else {
-        conversation.outlinePrompt
+    // 用户手改过就显示他写的内容；否则显示系统实际会注入的那段（带过期措辞）。
+    val promptContent = when {
+        conversation.outlinePromptCustom -> conversation.outlinePrompt
+        outlineMode -> buildOutlineContextPrompt(conversation.summary)
+        else -> conversation.outlinePrompt
     }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -502,7 +508,12 @@ private fun ConversationOutlineDialog(
                             )
                         } else {
                             Text(
-                                "实际注入系统提示词的按需参考大纲（已精简，不再包含 20k 原文节选）。",
+                                if (conversation.outlinePromptCustom) {
+                                    "这段历史提示词由你手动修改，可以在「对话设置」里继续改。"
+                                } else {
+                                    "系统自动生成的注入内容（已精简，不再包含 20k 原文节选）；" +
+                                        "可以在「对话设置」里直接改。"
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(bottom = 6.dp),

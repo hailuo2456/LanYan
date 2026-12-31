@@ -309,7 +309,10 @@ class MemoryConsolidator(
     suspend fun repairTranscriptsIfMissing() {
         chatRepository.conversationIdsWithOutline().forEach { conversationId ->
             val conversation = chatRepository.getConversation(conversationId) ?: return@forEach
-            if (conversation.outlinePrompt.isNotBlank() && conversation.summary.isNotBlank()) {
+            // 用户亲手改过的历史提示词不能被自动措辞覆盖。
+            if (!conversation.outlinePromptCustom &&
+                conversation.outlinePrompt.isNotBlank() && conversation.summary.isNotBlank()
+            ) {
                 val compact = buildOutlinePrompt(conversation.summary)
                 if (conversation.outlinePrompt != compact) {
                     chatRepository.setOutlinePrompt(conversationId, compact)

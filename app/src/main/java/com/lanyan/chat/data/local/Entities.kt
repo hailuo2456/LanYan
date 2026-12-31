@@ -22,6 +22,15 @@ data class ConversationEntity(
     @ColumnInfo(defaultValue = "''") val transcript: String = "",
     /** 注入系统提示词的上下文提示词（大纲 + 原文转录的说明）。 */
     @ColumnInfo(defaultValue = "''") val outlinePrompt: String = "",
+    /**
+     * 历史提示词是否由用户手动改过。
+     *
+     * 自动生成时 MemoryEngine 会从 summary 重新拼注入文本，outlinePrompt 只当
+     * 「走不走大纲模式」的开关 —— 用户在对话设置里改它是不生效的。
+     * 一旦用户亲手改过，就必须原样注入他写的内容。
+     * 自动重新生成大纲时这个标记会被清掉，用户改的内容随之被覆盖。
+     */
+    @ColumnInfo(defaultValue = "0") val outlinePromptCustom: Boolean = false,
     @ColumnInfo(defaultValue = "0") val autoTitled: Boolean = false,
     val aiAvatarPath: String? = null,
     val userAvatarPath: String? = null,

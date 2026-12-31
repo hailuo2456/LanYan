@@ -240,4 +240,41 @@ class MemoryEngineTest {
             dir.deleteRecursively()
         }
     }
+
+    /**
+     * 用户在对话设置里手改过历史提示词：必须原样注入，不能再套自动措辞。
+     *
+     * 以前 outlinePrompt 只是「是否走大纲模式」的开关，注入文本每次都从 summary 重新拼，
+     * 用户改了不生效 —— 这条测试锁住「改了就要算数」。
+     */
+    @Test
+    fun `user edited outline prompt is injected verbatim`() = runTest {
+        val engine = MemoryEngine(MemoryRepository(FakeMemoryDao()))
+        val conversation = ConversationEntity(
+            id = "c1",
+            title = "长对话",
+            summary = "# 自动大纲",
+            outlinePrompt = "我亲手写的历史提示词：只关心部署脚本",
+            outlinePromptCustom = true,
+            summarizedMessageCount = 40,
+        )
+        val messages = listOf(
+            MessageEntity(
+                id = "m1",
+                conversationId = "c1",
+                role = MessageRole.USER,
+                content = "上次说的部署脚本呢",
+                status = DeliveryStatus.COMPLETE,
+                createdAt = 1,
+            ),
+        )
+
+        val prepared = engine.prepare(conversation, messages, ApiSettings(memoryEnabled = false))
+        val system = prepared.messages.first().content
+        val lastUser = prepared.messages.last()
+
+        assertTrue("手改的内容必须原样注入", lastUser.content.contains("我亲手写的历史提示词：只关心部署脚本"))
+        assertFalse("手改后不再套自动措辞", lastUser.content.contains("较早内容的完整记录"))
+        assertFalse("手改的内容同样不能进系统提示词", system.contains("我亲手写的历史提示词"))
+    }
 }

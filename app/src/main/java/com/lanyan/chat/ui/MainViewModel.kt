@@ -42,6 +42,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -52,6 +53,13 @@ data class MainUiState(
     /** 当前会话的消息总数；大于 messages.size 时说明还有更早的消息可以加载。 */
     val totalMessageCount: Int = 0,
     val currentConversationId: String? = null,
+    /**
+     * 切换会话后、第一批消息到达之前的加载态。
+     *
+     * 切换时会先把 messages 清空（否则会短暂显示上一个会话的内容），
+     * 但清空后的空窗期不能渲染主页 —— 那会表现为「闪一下主页、过一会才跳回对话」。
+     */
+    val messagesLoading: Boolean = false,
     val sending: Boolean = false,
     val testingConnection: Boolean = false,
     val settings: ApiSettings = ApiSettings(),
@@ -79,6 +87,8 @@ data class MainUiState(
     val downloadedApkPath: String? = null,
     /** 手动重新生成摘要/大纲时的全屏进度界面；null 表示不显示。 */
     val summaryGeneration: SummaryGenerationUiState? = null,
+    /** 导入后后台整理历史时的进度；null 表示当前没有在整理。 */
+    val organizing: OrganizingUiState? = null,
 )
 
 /** 手动重新生成摘要/大纲时显示在进度界面上的状态。 */
@@ -92,6 +102,14 @@ data class SummaryGenerationUiState(
     val warning: String? = null,
 )
 
+/** 导入后后台整理历史（摘要/大纲）的进度。 */
+data class OrganizingUiState(
+    val conversationId: String,
+    val stage: String,
+    val completed: Int = 0,
+    val total: Int = 0,
+)
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class MainViewModel(private val container: AppContainer) : ViewModel() {
     private val _uiState = MutableStateFlow(MainUiState())
@@ -103,6 +121,8 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     private var summaryGenerationJob: Job? = null
     /** 自动大纲生成任务，按会话隔离；不会被下一条消息取消，长对话才有机会真正跑完。 */
     private val outlineJobs = java.util.concurrent.ConcurrentHashMap<String, Job>()
+    /** 导入后的历史整理任务：先打开对话、整理在后台跑，发消息时要等它跑完。 */
+    private val organizingJobs = java.util.concurrent.ConcurrentHashMap<String, Job>()
     private var suggestionsJob: Job? = null
     private var launchSuggestionRefreshDone = false
     /** 老会话补绑定模型只做一次。 */
@@ -143,10 +163,24 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch {
             combine(currentConversationId, messageWindow) { id, window -> id to window }
                 .flatMapLatest { (id, window) ->
-                    if (id == null) flowOf(emptyList()) else container.chatRepository.messages(id, window)
+                    if (id == null) {
+                        flowOf(null to emptyList<MessageEntity>())
+                    } else {
+                        container.chatRepository.messages(id, window).map { id to it }
+                    }
                 }
-                .collect { messages ->
-                    _uiState.update { it.copy(messages = messages, currentConversationId = currentConversationId.value) }
+                .collect { (id, messages) ->
+                    _uiState.update { state ->
+                        // 快速连续切换时，旧会话的最后一次发射可能在新会话选中之后才落地。
+                        // 不校验 id 就会把旧会话的消息写进新会话的界面里。
+                        if (id != currentConversationId.value) return@update state
+                        state.copy(
+                            messages = messages,
+                            currentConversationId = id,
+                            // 第一批消息到了才结束加载态：在这之前界面不能渲染主页。
+                            messagesLoading = false,
+                        )
+                    }
                 }
         }
         viewModelScope.launch {
@@ -215,6 +249,10 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         }
         _uiState.update { it.copy(sending = true, notice = null) }
         generationJob = viewModelScope.launch {
+            // 导入后的历史整理还没跑完：先等它，否则这一轮模型只看得见最后 12 条原文。
+            currentConversationId.value?.let { id ->
+                organizingJobs[id]?.let { job -> runCatching { job.join() } }
+            }
             var pending: MessageEntity? = null
             val partial = StringBuilder()
             try {
@@ -261,6 +299,8 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                         currentConversationId.value = created.id
                         _uiState.update {
                             it.copy(
+                                // 会话刚建、第一条消息还没入库：别让主页闪一下。
+                                messagesLoading = true,
                                 draftAiAvatar = null,
                                 draftUserAvatar = null,
                                 draftSystemPrompt = null,
@@ -587,6 +627,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
             it.copy(
                 currentConversationId = null,
                 messages = emptyList(),
+                messagesLoading = false,
                 draftAiAvatar = null,
                 draftUserAvatar = null,
                 draftSystemPrompt = null,
@@ -779,7 +820,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         stopGeneration()
         messageWindow.value = ChatRepository.DEFAULT_WINDOW
         currentConversationId.value = id
-        _uiState.update { it.copy(currentConversationId = id, messages = emptyList()) }
+        _uiState.update { it.copy(currentConversationId = id, messages = emptyList(), messagesLoading = true) }
         // 旧版导入的长会话没有触发过大纲维护；打开时补一次（短会话会自动跳过）。
         maybeGenerateOutlineOnOpen(id)
     }
@@ -867,6 +908,94 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
             container.avatarStorage.removeStoredAvatar(old)
             showNotice("已恢复全局头像")
         }
+    }
+
+    /**
+     * 用户在对话设置里手改「历史提示词」（自动注入的摘要/大纲）。
+     *
+     * 内容没变就不写库：否则只是打开弹窗点一下保存，就会把自动生成的内容误标成
+     * 「用户改过」，注入措辞会从带过期提示的版本变成原样文本。
+     */
+    fun updateConversationOutlinePrompt(conversationId: String, prompt: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val conversation = container.chatRepository.getConversation(conversationId) ?: return@launch
+            if (conversation.outlinePrompt == prompt.trim()) return@launch
+            container.chatRepository.setCustomOutlinePrompt(conversationId, prompt)
+            showNotice(
+                if (prompt.isBlank()) {
+                    "已恢复自动生成历史提示词"
+                } else {
+                    "历史提示词已保存，下次自动重新生成大纲时会被覆盖"
+                },
+            )
+        }
+    }
+
+    /**
+     * 导入后立刻打开对话，历史整理丢到后台跑并显示进度。
+     *
+     * 以前是「整理完才打开」：长会话要按 24,000 字符分块、3 路并发逐块调模型再合并，
+     * 导入界面会一直停在进度条上，看起来像卡死。
+     * 现在先打开对话；整理期间发消息会等它跑完，保证第一轮不会只看得见最后 12 条原文。
+     */
+    private fun organizeImportedConversation(conversationId: String, settings: ApiSettings) {
+        if (organizingJobs[conversationId]?.isActive == true) return
+        val job = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                _uiState.update { it.copy(organizing = OrganizingUiState(conversationId, "正在整理历史…")) }
+                val onProgress: (SummaryGenerationProgress) -> Unit = { progress ->
+                    _uiState.update { state ->
+                        val current = state.organizing
+                        if (current == null || current.conversationId != conversationId) {
+                            state
+                        } else {
+                            state.copy(
+                                organizing = current.copy(
+                                    stage = progress.stage,
+                                    completed = progress.completed,
+                                    total = progress.total,
+                                ),
+                            )
+                        }
+                    }
+                }
+                runCatching {
+                    container.memoryConsolidator.summarizeIfNeeded(
+                        conversationId = conversationId,
+                        settings = settings,
+                        onProgress = onProgress,
+                    )
+                }
+                runCatching {
+                    container.memoryConsolidator.generateOutlineIfNeeded(
+                        conversationId = conversationId,
+                        settings = settings,
+                        onProgress = onProgress,
+                    )
+                }
+            } finally {
+                _uiState.update { state ->
+                    if (state.organizing?.conversationId == conversationId) {
+                        state.copy(organizing = null)
+                    } else {
+                        state
+                    }
+                }
+                organizingJobs.remove(conversationId, coroutineContext[Job])
+                outlineJobs.remove(conversationId, coroutineContext[Job])
+            }
+        }
+        organizingJobs[conversationId] = job
+        // 占位：selectConversation 打开会话时想补一次大纲，发现已有任务在跑就不会重复起。
+        outlineJobs[conversationId] = job
+    }
+
+    /** 跳过导入后的后台历史整理。 */
+    fun cancelOrganizing() {
+        val id = _uiState.value.organizing?.conversationId ?: return
+        organizingJobs.remove(id)?.cancel()
+        _uiState.update { it.copy(organizing = null) }
+        showNotice("已跳过历史整理，模型只能看到最近的消息")
     }
 
     fun updateConversationPrompt(conversationId: String, prompt: String) {
@@ -1042,6 +1171,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 it.copy(
                     currentConversationId = group.id,
                     messages = emptyList(),
+                    messagesLoading = true,
                     draftModelProfileId = null,
                     draftAiAvatar = null,
                     draftUserAvatar = null,
@@ -1519,7 +1649,7 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     fun importDeepseekShare(link: String) {
         if (_uiState.value.archiving) return
         viewModelScope.launch {
-            _uiState.update { it.copy(archiving = true) }
+            _uiState.update { it.copy(archiving = true, importStage = "正在拉取分享内容…") }
             try {
                 val result = container.deepseekShareClient.import(link)
                 val auto = _uiState.value.settings.autoOrganizeMemory
@@ -1538,29 +1668,20 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 val effective = currentSettings.withProfile(
                     currentSettings.resolveConversationProfile(importedConversation?.modelProfileId),
                 )
-                // 先把摘要/大纲建好，再打开对话。
-                // 以前是丢进后台任务就返回：用户导入完马上发消息的话，第一轮模型只看得见
-                // 最后 12 条原文 —— 等于刚迁移完就失忆。
-                if (auto) {
-                    _uiState.update { it.copy(importStage = "正在整理历史（摘要/大纲）…") }
-                    withContext(Dispatchers.IO) {
-                        runCatching {
-                            container.memoryConsolidator.summarizeIfNeeded(result.conversationId, effective)
-                        }
-                        runCatching {
-                            container.memoryConsolidator.generateOutlineIfNeeded(result.conversationId, effective)
-                        }
-                    }
-                }
+                // 先打开对话，历史整理丢到后台跑（带进度、可跳过）。
+                // 以前是「整理完才打开」：长会话要按 24,000 字符分块、3 路并发逐块调模型再合并，
+                // 导入界面会一直停在进度条上，看起来像卡死。
+                // 整理期间发消息会等它跑完，保证第一轮不会只看得见最后 12 条原文。
+                if (auto) organizeImportedConversation(result.conversationId, effective)
                 showNotice(
                     "已从 DeepSeek 导入「${result.title}」，共 ${result.messageCount} 条消息" +
-                        if (auto) "，历史已整理" else "",
+                        if (auto) "，正在后台整理历史" else "",
                 )
                 selectConversation(result.conversationId)
             } catch (error: Exception) {
                 showNotice(error.message ?: "解析分享链接失败")
             } finally {
-                _uiState.update { it.copy(archiving = false) }
+                _uiState.update { it.copy(archiving = false, importStage = null) }
             }
         }
     }

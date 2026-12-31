@@ -224,6 +224,8 @@ class ChatRepository(
                     summary = LongMessageText.clampSummary(outline),
                     transcript = transcript.take(LongMessageText.MAX_TRANSCRIPT_DB_CHARS),
                     outlinePrompt = outlinePrompt.take(LongMessageText.MAX_OUTLINE_PROMPT_CHARS),
+                    // 自动重新生成会覆盖用户手改的历史提示词，标记一并清掉。
+                    outlinePromptCustom = false,
                     summarizedMessageCount = messageCount,
                 ),
             )
@@ -232,10 +234,32 @@ class ChatRepository(
 
     suspend fun clearSummary(id: String) = conversationDao.clearSummary(id)
 
-    /** 只更新注入提示词，不改大纲、转录与计数。 */
+    /** 只更新注入提示词，不改大纲、转录与计数。写入的是自动生成的内容，会清掉「用户改过」的标记。 */
     suspend fun setOutlinePrompt(id: String, prompt: String) {
         conversationDao.get(id)?.let {
-            conversationDao.update(it.copy(outlinePrompt = prompt.take(LongMessageText.MAX_OUTLINE_PROMPT_CHARS)))
+            conversationDao.update(
+                it.copy(
+                    outlinePrompt = prompt.take(LongMessageText.MAX_OUTLINE_PROMPT_CHARS),
+                    outlinePromptCustom = false,
+                ),
+            )
+        }
+    }
+
+    /**
+     * 用户手动修改注入的历史提示词。
+     *
+     * 留空表示放弃手改、恢复自动生成（注入文本重新由 summary 拼出来）。
+     */
+    suspend fun setCustomOutlinePrompt(id: String, prompt: String) {
+        conversationDao.get(id)?.let {
+            val trimmed = prompt.trim()
+            conversationDao.update(
+                it.copy(
+                    outlinePrompt = trimmed.take(LongMessageText.MAX_OUTLINE_PROMPT_CHARS),
+                    outlinePromptCustom = trimmed.isNotEmpty(),
+                ),
+            )
         }
     }
 

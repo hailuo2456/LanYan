@@ -7,7 +7,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [ConversationEntity::class, MessageEntity::class, MessageOverflowEntity::class, MemoryEntity::class],
-    version = 13,
+    version = 14,
     exportSchema = true,
 )
 abstract class LanYanDatabase : RoomDatabase() {
@@ -180,6 +180,20 @@ abstract class LanYanDatabase : RoomDatabase() {
         val MIGRATION_12_13 = object : Migration(12, 13) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE conversations ADD COLUMN reasoningEffort TEXT")
+            }
+        }
+
+        /**
+         * 历史提示词可以由用户手动修改。
+         *
+         * 以前 outlinePrompt 只是「是否走大纲模式」的开关，注入文本每次都从 summary 重新拼，
+         * 用户在对话设置里改了也不生效。加一个标记区分「自动生成」和「用户改过」。
+         */
+        val MIGRATION_13_14 = object : Migration(13, 14) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE conversations ADD COLUMN outlinePromptCustom INTEGER NOT NULL DEFAULT 0",
+                )
             }
         }
     }

@@ -151,6 +151,9 @@ class MemoryEngine(
      */
     private fun buildContextBlock(conversation: ConversationEntity): String {
         val body = when {
+            // 用户在对话设置里亲手改过：原样注入，不再套自动措辞。
+            conversation.outlinePromptCustom && conversation.outlinePrompt.isNotBlank() ->
+                conversation.outlinePrompt
             conversation.outlinePrompt.isNotBlank() && conversation.summary.isNotBlank() -> {
                 // markSummaryStale() 会把 summarizedMessageCount 归零但保留旧大纲；
                 // 这期间它是「修改前」的记录，不能再说成权威完整记录。

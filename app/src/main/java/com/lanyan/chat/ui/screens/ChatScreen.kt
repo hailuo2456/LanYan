@@ -77,6 +77,7 @@ import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
@@ -174,6 +175,10 @@ fun ChatScreen(
     onRefreshSuggestions: () -> Unit,
     onDismissNotice: () -> Unit,
     onLoadOlder: () -> Unit,
+    /** 用户在对话设置里手改注入的历史提示词（会话 id, 新内容）。 */
+    onSaveConversationHistoryPrompt: (String, String) -> Unit,
+    /** 跳过导入后的后台历史整理。 */
+    onCancelOrganizing: () -> Unit,
 ) {
     val appStyle = LocalAppStyle.current
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -190,6 +195,7 @@ fun ChatScreen(
                     onSetAvatar = onSetConversationAvatar,
                     onClearAvatar = onClearConversationAvatar,
                     onSavePrompt = onSaveConversationPrompt,
+                    onSaveHistoryPrompt = onSaveConversationHistoryPrompt,
                     onOpenSettings = onOpenSettings,
                     onOpenMemories = onOpenMemories,
                     onRegenerateOutline = onRegenerateOutline,
@@ -214,6 +220,7 @@ fun ChatScreen(
                     onToggleMemory = onToggleMemory,
                     onOpenSettings = onOpenSettings,
                     onLoadOlder = onLoadOlder,
+                    onCancelOrganizing = onCancelOrganizing,
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                 )
             }
@@ -240,6 +247,7 @@ fun ChatScreen(
                             onSetAvatar = onSetConversationAvatar,
                             onClearAvatar = onClearConversationAvatar,
                             onSavePrompt = onSaveConversationPrompt,
+                    onSaveHistoryPrompt = onSaveConversationHistoryPrompt,
                             onOpenSettings = { closeDrawer(); onOpenSettings() },
                             onOpenMemories = { closeDrawer(); onOpenMemories() },
                             onRegenerateOutline = onRegenerateOutline,
@@ -270,6 +278,7 @@ fun ChatScreen(
                     onToggleMemory = onToggleMemory,
                     onOpenSettings = onOpenSettings,
                     onLoadOlder = onLoadOlder,
+                    onCancelOrganizing = onCancelOrganizing,
                 )
             }
         }
@@ -298,6 +307,8 @@ private fun ChatContent(
     onToggleMemory: () -> Unit,
     onOpenSettings: () -> Unit,
     onLoadOlder: () -> Unit,
+    /** 跳过导入后的后台历史整理。 */
+    onCancelOrganizing: () -> Unit,
     modifier: Modifier = Modifier,
     onMenu: () -> Unit = {},
 ) {
@@ -653,7 +664,13 @@ private fun ChatContent(
         },
     ) { padding ->
         Box(modifier = Modifier.fillMaxSize().padding(padding)) {
-            if (state.messages.isEmpty()) {
+            if (state.messages.isEmpty() && state.messagesLoading) {
+                // 切换会话后第一批消息还没到：这里绝不能渲染主页，
+                // 否则会「闪一下主页、过一会才跳回对话」。
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+            } else if (state.messages.isEmpty()) {
                 EmptyChat(
                     modifier = Modifier.fillMaxSize(),
                     compact = compact,
@@ -663,7 +680,11 @@ private fun ChatContent(
                     suggestions = state.suggestions,
                     suggestionsLoading = state.suggestionsLoading,
                     onSuggestion = { onSend(it, emptyList(), emptyList()) },
-                    onEnsureSuggestions = onEnsureSuggestions,
+                    onEnsureSuggestions = {
+                        // 只有草稿（首页新对话）才生成推荐提问；
+                        // 已有会话不该因为打开空态就白烧一次 Token。
+                        if (state.currentConversationId == null) onEnsureSuggestions()
+                    },
                     onRefreshSuggestions = onRefreshSuggestions,
                     onOpenSettings = if (state.currentConversationId == null) {
                         { showDraftSettings = true }
@@ -721,6 +742,31 @@ private fun ChatContent(
                                 modifier = Modifier.widthIn(max = 780.dp).fillMaxWidth(),
                             )
                         }
+                    }
+                }
+            }
+            // 导入后的后台历史整理：显示真实进度，可以随时跳过。
+            state.organizing?.takeIf { it.conversationId == state.currentConversationId }?.let { organizing ->
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                ) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    Spacer(Modifier.height(4.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = if (organizing.total > 0) {
+                                "${organizing.stage} ${organizing.completed}/${organizing.total}"
+                            } else {
+                                organizing.stage
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = onCancelOrganizing) { Text("跳过") }
                     }
                 }
             }

@@ -5,17 +5,21 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -27,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.lanyan.chat.data.local.LongMessageText
 
 /**
  * 对话的专属设置：AI 头像、用户头像与系统提示词。
@@ -42,8 +47,14 @@ fun ConversationSettingsDialog(
     onSetAvatar: (Bitmap, Boolean) -> Unit,
     onClearAvatar: (Boolean) -> Unit,
     onSavePrompt: (String) -> Unit,
+    /** 注入的历史提示词；null 表示草稿态（会话还没建），不显示这一段。 */
+    historyPrompt: String? = null,
+    /** 历史提示词当前是否由用户手改。 */
+    historyPromptCustom: Boolean = false,
+    onSaveHistoryPrompt: ((String) -> Unit)? = null,
 ) {
     var text by remember { mutableStateOf(prompt) }
+    var history by remember { mutableStateOf(historyPrompt.orEmpty()) }
     var cropUri by remember { mutableStateOf<Uri?>(null) }
     var pendingTarget by remember { mutableStateOf(AvatarTarget.AI) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -80,22 +91,61 @@ fun ConversationSettingsDialog(
                     onClear = { onClearAvatar(true) },
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                OutlinedTextField(
-                    value = text,
-                    onValueChange = { text = it.take(4000) },
-                    label = { Text("本对话系统提示词") },
-                    placeholder = { Text("例如：你是一位严格的写作教练，回答要简短。") },
-                    supportingText = { Text("留空则使用全局提示词，只影响本对话") },
-                    minLines = 3,
-                    maxLines = 6,
+                // 提示词都在同一个框里，分成「人设」和「历史提示词」两段，都可以直接改。
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    color = MaterialTheme.colorScheme.surface,
                     modifier = Modifier.fillMaxWidth(),
-                )
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text("提示词", style = MaterialTheme.typography.labelLarge)
+                        OutlinedTextField(
+                            value = text,
+                            onValueChange = { text = it.take(4000) },
+                            label = { Text("人设（本对话系统提示词）") },
+                            placeholder = { Text("例如：你是一位严格的写作教练，回答要简短。") },
+                            supportingText = { Text("留空则使用全局提示词，只影响本对话") },
+                            minLines = 3,
+                            maxLines = 6,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        if (historyPrompt != null && onSaveHistoryPrompt != null) {
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                            )
+                            OutlinedTextField(
+                                value = history,
+                                onValueChange = { history = it.take(LongMessageText.MAX_OUTLINE_PROMPT_CHARS) },
+                                label = { Text("历史提示词（自动注入的摘要/大纲）") },
+                                placeholder = { Text("留空则由系统自动生成") },
+                                supportingText = {
+                                    Text(
+                                        if (historyPromptCustom) {
+                                            "当前内容由你手动修改；下次自动重新生成大纲时会被覆盖"
+                                        } else {
+                                            "这段内容会附在每轮请求末尾；改过之后以你写的为准，" +
+                                                "下次自动重新生成大纲时会被覆盖"
+                                        },
+                                    )
+                                },
+                                minLines = 4,
+                                maxLines = 10,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                }
             }
         },
         confirmButton = {
             TextButton(
                 onClick = {
                     onSavePrompt(text)
+                    if (historyPrompt != null && onSaveHistoryPrompt != null) onSaveHistoryPrompt(history)
                     onDismiss()
                 },
             ) { Text("保存") }

@@ -75,6 +75,8 @@ class MainActivity : ComponentActivity() {
                                 onSetConversationAvatar = mainViewModel::saveConversationAvatar,
                                 onClearConversationAvatar = mainViewModel::clearConversationAvatar,
                                 onSaveConversationPrompt = mainViewModel::updateConversationPrompt,
+                                onSaveConversationHistoryPrompt = mainViewModel::updateConversationOutlinePrompt,
+                                onCancelOrganizing = mainViewModel::cancelOrganizing,
                                 onSetDraftAvatar = mainViewModel::setDraftAvatar,
                                 onClearDraftAvatar = mainViewModel::clearDraftAvatar,
                                 onSaveDraftPrompt = mainViewModel::updateDraftPrompt,
