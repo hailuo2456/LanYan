@@ -8,6 +8,7 @@ import com.lanyan.chat.data.local.MessageDao
 import com.lanyan.chat.data.local.MessageEntity
 import com.lanyan.chat.data.local.OutlineTranscriptStore
 import com.lanyan.chat.data.model.ApiSettings
+import com.lanyan.chat.data.model.DeliveryStatus
 import com.lanyan.chat.data.model.MessageRole
 import com.lanyan.chat.data.model.PromptMessage
 import com.lanyan.chat.data.remote.ModelGateway
@@ -102,6 +103,21 @@ class FakeMessageDao : MessageDao {
 
     override suspend fun countForConversation(conversationId: String): Int =
         rows.count { it.conversationId == conversationId }
+
+    override suspend fun countContextualForConversation(conversationId: String): Int =
+        contextual(conversationId).size
+
+    override suspend fun getRecentContextualForConversation(
+        conversationId: String,
+        limit: Int,
+    ): List<MessageEntity> = contextual(conversationId).takeLast(limit).asReversed()
+
+    /** 与 SQL 口径保持一致：排除失败的消息与空消息。 */
+    private fun contextual(conversationId: String): List<MessageEntity> =
+        ordered(conversationId).filter {
+            it.status != DeliveryStatus.ERROR &&
+                (it.content.isNotBlank() || it.imagePaths.isNotBlank() || it.attachmentPaths.isNotBlank())
+        }
 
     override fun observeCountForConversation(conversationId: String): Flow<Int> =
         MutableStateFlow(rows.count { it.conversationId == conversationId })

@@ -88,9 +88,16 @@ class MemoryEngineTest {
         assertTrue("新摘要必须出现在请求里", after.messages.last().content.contains("新摘要"))
     }
 
-    /** 长会话不能只剩 4 条原文：必须按「近期消息数」保留最近的原文。 */
+    /**
+     * 原文窗口由调用方决定，引擎不再二次裁剪。
+     *
+     * 以前引擎固定取「最近 N 条」：每轮丢掉最前面几条历史，请求前缀整体错位，
+     * DeepSeek 的前缀缓存几乎全部落空（命中价约为未命中价的 1/50）。
+     * 现在由 ChatRepository.contextWindow 组装锚定窗口（起点固定在摘要边界），
+     * 引擎给多少条就用多少条。
+     */
     @Test
-    fun `long conversation keeps the most recent raw messages`() = runTest {
+    fun `engine keeps the window it is given instead of re-trimming`() = runTest {
         val engine = MemoryEngine(MemoryRepository(FakeMemoryDao()))
         val conversation = ConversationEntity(
             id = "c1",
@@ -113,9 +120,9 @@ class MemoryEngineTest {
         val prepared = engine.prepare(conversation, messages, ApiSettings(contextMessages = 12, memoryEnabled = false))
         val history = prepared.messages.drop(1)
 
-        assertEquals(12, history.size)
-        assertTrue(history.first().content.startsWith("第 19 条"))
-        // 摘要/大纲现在挂在最后一条用户消息末尾，原文本身必须一字不动。
+        assertEquals("引擎不应再按「近期消息数」裁剪窗口", 30, history.size)
+        assertTrue("窗口起点必须是调用方给的第一条", history.first().content.startsWith("第 1 条"))
+        // 摘要/大纲挂在最后一条用户消息末尾，原文本身必须一字不动。
         assertTrue(history.last().content.startsWith("第 30 条"))
         assertTrue("会话上下文应附在最后一条用户消息上", history.last().content.contains("系统提供的会话上下文"))
     }

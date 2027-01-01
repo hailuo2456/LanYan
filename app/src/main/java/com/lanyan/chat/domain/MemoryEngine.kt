@@ -61,11 +61,12 @@ class MemoryEngine(
             it.status == DeliveryStatus.COMPLETE &&
                 (it.content.isNotBlank() || it.imagePaths.isNotBlank() || it.attachmentPaths.isNotBlank())
         }
-        // 「近期消息数」就是这个设置的本意：始终带上最近 N 条原文。
-        // 之前还会按 summarizedMessageCount 把已折叠的消息先丢掉，长会话只剩 4 条原文，
-        // 模型只看得见大纲，于是「刚说过的事也忘」。摘要/大纲已经覆盖更早的内容，
-        // 最近的原文必须完整保留。
-        val recent = usable.takeLast(settings.contextMessages.coerceAtLeast(1))
+        // 原文窗口由调用方决定：窗口起点固定在摘要边界、之后只增不减，
+        // 每轮请求的前缀才能和上一轮逐字一致（DeepSeek 的前缀缓存按完全一致命中）。
+        //
+        // 以前这里固定取「最近 N 条」：每轮丢掉最前面几条历史，请求前缀整体错位，
+        // 缓存几乎全部落空 —— 命中价约为未命中价的 1/50。
+        val recent = usable
 
         // 附件预算从最新消息往回分配：旧附件再大也不能把用户刚上传的文件挤掉。
         // 之前按时间正序扣预算，一个 80k 的历史附件就会把额度吃干，新附件完全不展开。

@@ -465,10 +465,9 @@ fun SettingsScreen(
                     )
                     SettingSwitch(
                         title = "自动整理记忆与摘要",
-                        subtitle = "提取明确的用户偏好；每 12 条新消息合并一次摘要",
+                        subtitle = "每 12 条新消息合并一次摘要；关掉后长对话不再有摘要，缓存命中会明显下降",
                         checked = form.autoOrganizeMemory,
                         onChange = { form = form.copy(autoOrganizeMemory = it) },
-                        enabled = form.memoryEnabled,
                     )
                     Spacer(Modifier.height(8.dp))
                     OutlinedButton(
@@ -529,12 +528,18 @@ fun SettingsScreen(
                             OutlinedTextField(
                                 value = form.contextMessages.toString(),
                                 onValueChange = { value -> value.filter(Char::isDigit).toIntOrNull()?.let { form = form.copy(contextMessages = it) } },
-                                label = { Text("近期消息数") },
+                                label = { Text("摘要外原文条数") },
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                 singleLine = true,
                                 modifier = Modifier.weight(1f),
                             )
                         }
+                        Text(
+                            "摘要/大纲之外额外保留多少条原文。生成摘要后，每轮会带上摘要之后的全部原文，" +
+                                "窗口起点固定不动，请求前缀逐字一致，前缀缓存才能持续命中。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
 
                     SettingsSection(
@@ -595,7 +600,7 @@ fun SettingsScreen(
 
                 SettingsSection(
                     title = "关于",
-                    description = "当前版本 v1.22.1 · 开源地址 github.com/hailuo2456/LanYan",
+                    description = "当前版本 v1.22.2 · 开源地址 github.com/hailuo2456/LanYan",
                 ) {
                     OutlinedButton(
                         onClick = onCheckUpdate,

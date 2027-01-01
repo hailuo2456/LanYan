@@ -39,6 +39,35 @@ class ChatRepository(
     suspend fun recentMessages(conversationId: String, limit: Int): List<MessageEntity> =
         messageDao.getRecentForConversation(conversationId, limit.coerceAtLeast(1)).asReversed()
 
+    /**
+     * 组装给模型的原文窗口：起点固定在摘要边界，之后只增不减。
+     *
+     * ### 为什么不能用滑动窗口
+     *
+     * DeepSeek 的硬盘缓存按「前缀完全一致」命中：请求的前缀必须和上一次逐字相同。
+     * 滑动窗口（每轮丢掉最前面几条历史）会让请求前缀整体错位，
+     * 缓存几乎全部落空 —— 命中价约为未命中价的 1/50，差得不是一点。
+     * DeepSeek 官方文档也把「客户端裁剪上下文时删掉最前面的历史」列为缓存未命中的首要原因。
+     *
+     * ### 窗口是怎么锚定的
+     *
+     * [coveredCount] 是摘要/大纲已覆盖的消息条数（会话级字段，与本查询同一口径）。
+     * 带上「摘要边界之后的全部原文」再往前留 [buffer] 条缓冲，窗口起点就固定在
+     * `coveredCount - buffer`：摘要不刷新，起点就不动，请求前缀因此稳定。
+     *
+     * @param buffer 摘要之外额外保留的原文条数（同时也是没有摘要时的窗口下限）
+     */
+    suspend fun contextWindow(
+        conversationId: String,
+        coveredCount: Int,
+        buffer: Int,
+    ): List<MessageEntity> {
+        val total = messageDao.countContextualForConversation(conversationId)
+        val covered = coveredCount.coerceIn(0, total)
+        val limit = (total - covered + buffer.coerceAtLeast(0)).coerceIn(1, MAX_CONTEXT_WINDOW)
+        return messageDao.getRecentContextualForConversation(conversationId, limit).asReversed()
+    }
+
     /** 关键集分页：取 (createdAt, id) 之前的 [limit] 条（时间正序）。 */
     suspend fun messagesBefore(
         conversationId: String,
@@ -280,6 +309,14 @@ class ChatRepository(
     companion object {
         /** 界面首屏窗口大小；更早的消息由用户点击「加载更早」按页追加。 */
         const val DEFAULT_WINDOW = 60
+
+        /**
+         * 送给模型的原文窗口上限。
+         *
+         * 正常情况下窗口只有十几条（摘要之后的原文 + 缓冲）；
+         * 只有摘要还没生成、对话又特别长时才会顶到这个上限。
+         */
+        const val MAX_CONTEXT_WINDOW = 64
 
         /** 后台全量读取的分页大小。 */
         const val PAGE_SIZE = 80

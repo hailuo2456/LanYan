@@ -107,6 +107,32 @@ interface MessageDao {
     @Query("SELECT COUNT(*) FROM messages WHERE conversationId = :conversationId")
     suspend fun countForConversation(conversationId: String): Int
 
+    /**
+     * 「可进入上下文」的消息条数：排除失败的消息与空消息。
+     *
+     * 这个口径必须和 MemoryConsolidator.countableForContext 保持一致：
+     * 摘要锚点（summarizedMessageCount）记在这个口径上，口径一变，
+     * 历史会话的锚点就会错位，窗口起点跟着漂。
+     */
+    @Query(
+        "SELECT COUNT(*) FROM messages WHERE conversationId = :conversationId " +
+            "AND status != 'ERROR' AND (content <> '' OR imagePaths <> '' OR attachmentPaths <> '')"
+    )
+    suspend fun countContextualForConversation(conversationId: String): Int
+
+    /**
+     * 最近 [limit] 条「可进入上下文」的消息（时间倒序）。
+     *
+     * 用来组装锚定窗口：窗口起点固定在摘要边界，之后只增不减，
+     * 每轮请求的前缀与上一轮完全一致，前缀缓存才能命中。
+     */
+    @Query(
+        "SELECT * FROM messages WHERE conversationId = :conversationId " +
+            "AND status != 'ERROR' AND (content <> '' OR imagePaths <> '' OR attachmentPaths <> '') " +
+            "ORDER BY createdAt DESC, id DESC LIMIT :limit"
+    )
+    suspend fun getRecentContextualForConversation(conversationId: String, limit: Int): List<MessageEntity>
+
     @Query("SELECT COUNT(*) FROM messages WHERE conversationId = :conversationId")
     fun observeCountForConversation(conversationId: String): Flow<Int>
 

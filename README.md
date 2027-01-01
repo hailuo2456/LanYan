@@ -9,7 +9,7 @@
 ![Platform](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.0.21-7F52FF?logo=kotlin&logoColor=white)
 ![Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white)
-![Version](https://img.shields.io/badge/version-1.22.1-blue)
+![Version](https://img.shields.io/badge/version-1.22.2-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
 ---
@@ -33,7 +33,8 @@
 - **DeepSeek chat-demo 界面**：侧栏、顶栏、消息气泡与输入框按官方 chat-demo 重做；保留提示词、头像、大纲、长期记忆等全部入口与设置
 - **长会话大纲**：对话超过 30 轮自动生成；24k 分块 3 路并发生成，失败分块跳过但不提前熔断。「较早内容的完整记录」随本轮问题一起注入，并明确要求模型在涉及历史时先查记录；刷新只整理新增的部分，不再每次重读整段对话；原文转录在页签里分页读取
 - **历史提示词可编辑**：对话设置里同一个提示词框分成「人设」和「历史提示词」两段，两段都能直接改；历史提示词改过之后按你写的原样注入，不再被自动措辞覆盖（下次自动重新生成大纲时会被覆盖，保存时会提示）
-- **稳定前缀，缓存命中率高**：系统提示词只放人设（整段对话都不变），摘要/大纲与长期记忆都挂到最后一条用户消息末尾 —— 摘要每 10~12 条消息就会重写一次，放在系统提示词里会让整段历史的前缀缓存全部失效（命中价约为未命中价的 1/50）；最近的原文始终按「近期消息数」完整保留，不再只剩 4 条
+- **稳定前缀，缓存命中率高**：系统提示词只放人设（整段对话都不变），摘要/大纲与长期记忆都挂到最后一条用户消息末尾 —— 摘要每 10~12 条消息就会重写一次，放在系统提示词里会让整段历史的前缀缓存全部失效（命中价约为未命中价的 1/50）；最近的原文始终完整保留，不再只剩 4 条
+- **锚定窗口，缓存不再白丢**：每轮请求的原文窗口起点固定在摘要边界上、之后只增不减，请求前缀与上一轮逐字一致，DeepSeek 的前缀缓存才能持续命中；以前是滑动窗口，每轮丢掉最前面几条历史，前缀整体错位，缓存几乎全部落空（DeepSeek 官方文档把「客户端裁剪时删掉最前面的历史」列为缓存未命中的首要原因）
 - **Token 与缓存命中率可见**：每条助手消息下方显示本轮输入/输出 token；DeepSeek 官方端点还会显示缓存命中数与命中率，一眼看出这次贵是因为缓存没命中还是请求变长了
 - **长会话性能**：界面只加载最近 60 条消息，更早的按页追加（关键集分页，不使用 OFFSET）；全量读取在事务里分页物化，单行体积有上限（正文 4 万字符、思考过程 1.2 万、摘要 8000），避免结果集超出 CursorWindow 时在并发写入下崩溃
 - **老设备友好**：启动时的存量修复串行并延后到首帧之后，不再和界面抢 IO；存档用的原文转录不再每次重读长文本附件；消息列表按 id 索引查会话，不再逐条线性扫
@@ -79,9 +80,9 @@
 
 ## 🚀 下载与安装
 
-[![Download APK](https://img.shields.io/badge/下载-LanYan--1.22.1.apk-2ea44f?logo=android&logoColor=white)](https://github.com/hailuo2456/LanYan/releases/latest)
+[![Download APK](https://img.shields.io/badge/下载-LanYan--1.22.2.apk-2ea44f?logo=android&logoColor=white)](https://github.com/hailuo2456/LanYan/releases/latest)
 
-点击上方按钮前往 [Releases](https://github.com/hailuo2456/LanYan/releases) 下载最新的 `LanYan-1.22.1.apk`，源码压缩包也在同一页面提供。
+点击上方按钮前往 [Releases](https://github.com/hailuo2456/LanYan/releases) 下载最新的 `LanYan-1.22.2.apk`，源码压缩包也在同一页面提供。
 
 > 想体验旧版？见 [历史版本归档（1.0.0 – 1.4.0）](https://github.com/hailuo2456/LanYan/releases/tag/legacy-builds)（已废弃的液态玻璃 Beta 未收录）。
 

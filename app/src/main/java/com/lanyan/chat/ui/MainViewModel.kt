@@ -343,10 +343,13 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                 val prompt = withContext(Dispatchers.IO) {
                     container.memoryEngine.prepare(
                         conversation = refreshedConversation,
-                        // 只读上下文需要的最近窗口，不再把整段长会话全量读一遍。
-                        messages = container.chatRepository.recentMessages(
-                            conversation.id,
-                            maxOf(messageWindow.value, effectiveSettings.contextMessages + 20),
+                        // 锚定窗口：起点固定在摘要边界，之后只增不减。
+                        // 每轮请求的前缀与上一轮逐字一致，DeepSeek 的前缀缓存才能命中；
+                        // 滑动窗口（每轮丢掉最前面几条）会让缓存几乎全部落空。
+                        messages = container.chatRepository.contextWindow(
+                            conversationId = conversation.id,
+                            coveredCount = refreshedConversation.summarizedMessageCount,
+                            buffer = effectiveSettings.contextMessages,
                         ),
                         settings = effectiveSettings,
                     )
@@ -527,7 +530,9 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                         // 结果模型完全看不到较早的上下文，用户反馈「重新生成后第一句就忘事」。
                         // 旧内容会一直保留到后台重建成功后再整体替换。
                         conversation = conversation,
-                        messages = remaining,
+                        // 编辑后摘要被标记为过期（已折叠条数归零），此时没有锚点可用：
+                        // 按「最近 N 条」组装，等后台重建完成后再回到锚定窗口。
+                        messages = remaining.takeLast(effective.contextMessages.coerceAtLeast(1)),
                         settings = effective,
                     )
                 }
@@ -745,8 +750,13 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         val job = viewModelScope.launch(Dispatchers.IO) {
             try {
                 runCatching { generateTitleIfNeeded(conversationId, settings) }
-                if (settings.memoryEnabled && settings.autoOrganizeMemory) {
-                    runCatching { container.memoryConsolidator.learnFromTurn(userText, conversationId) }
+                if (settings.autoOrganizeMemory) {
+                    // 长期记忆的提取只跟「启用长期记忆」有关；
+                    // 会话摘要不是 —— 它同时是前缀缓存的锚点，
+                    // 跟着记忆开关一起停掉的话，长对话的缓存命中会直接归零。
+                    if (settings.memoryEnabled) {
+                        runCatching { container.memoryConsolidator.learnFromTurn(userText, conversationId) }
+                    }
                     runCatching {
                         container.memoryConsolidator.summarizeIfNeeded(
                             conversationId = conversationId,
