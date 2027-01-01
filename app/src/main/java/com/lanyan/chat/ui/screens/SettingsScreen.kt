@@ -1,5 +1,16 @@
 package com.lanyan.chat.ui.screens
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.material3.Surface
+import androidx.compose.material3.TopAppBarDefaults
+
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -8,6 +19,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -32,7 +44,7 @@ import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.material3.AlertDialog
+import com.lanyan.chat.ui.components.LanYanAlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -52,7 +64,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
-import androidx.compose.material3.SnackbarHost
+import com.lanyan.chat.ui.components.LanYanSnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -92,7 +104,6 @@ import com.lanyan.chat.data.model.ColorSourceOption
 import com.lanyan.chat.data.model.ThemeMode
 import com.lanyan.chat.data.model.ThemeStyle
 import com.lanyan.chat.ui.theme.LocalAppStyle
-import com.lanyan.chat.ui.theme.SettingsStyle
 import com.lanyan.chat.ui.theme.accentSourceDescription
 import com.lanyan.chat.ui.theme.customThemeTemplate
 import com.lanyan.chat.ui.theme.parseCustomTheme
@@ -165,7 +176,6 @@ fun SettingsScreen(
     var pendingCrop by remember { mutableStateOf<Pair<android.net.Uri, Boolean>?>(null) }
     var showExportPicker by remember { mutableStateOf(false) }
     var showDeepseekImport by remember { mutableStateOf(false) }
-    var showAdvanced by remember { mutableStateOf(false) }
     var showCustomThemeEditor by remember { mutableStateOf(false) }
     var customThemeDraft by remember { mutableStateOf("") }
     var showCrashLog by remember { mutableStateOf(false) }
@@ -212,604 +222,708 @@ fun SettingsScreen(
         }
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("设置") },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Rounded.ArrowBack, "返回") } },
+    val pageBg = MaterialTheme.colorScheme.surfaceContainerLow
+    var searchQuery by remember { mutableStateOf("") }
+    var selectedCategory by remember { mutableStateOf<SettingsCategory?>(null) }
+    BackHandler(enabled = selectedCategory != null) { selectedCategory = null }
+
+    fun cleanedProfiles(): List<ModelProfile>? {
+        val cleaned = form.profiles
+            .map {
+                it.copy(
+                    baseUrl = it.baseUrl.trim(),
+                    apiKey = it.apiKey.trim(),
+                    modelName = it.modelName.trim(),
+                )
+            }
+            .filter { it.modelName.isNotBlank() || it.baseUrl.isNotBlank() }
+        if (cleaned.any { it.baseUrl.isBlank() || it.modelName.isBlank() }) {
+            scope.launch { snackbarHostState.showSnackbar("请把每个模型的地址和名称填写完整") }
+            return null
+        }
+        val names = cleaned.map { it.modelName.lowercase() }
+        if (names.size != names.toSet().size) {
+            scope.launch { snackbarHostState.showSnackbar("模型名称不能重复") }
+            return null
+        }
+        return cleaned
+    }
+
+    fun summaryFor(cat: SettingsCategory): String = when (cat) {
+        SettingsCategory.MODEL -> {
+            val valid = form.profiles.filter { it.modelName.isNotBlank() }
+            val names = valid.map { it.modelName }.distinct().joinToString("、")
+            if (names.isBlank()) "API 地址、密钥、思考强度与全局提示词" else "${valid.size} 个模型 · ${names.take(16)}"
+        }
+        SettingsCategory.APPEARANCE -> "${form.themeMode.label} · ${form.themeStyle.label} · ${form.colorSource.label}"
+        SettingsCategory.AVATAR -> {
+            val u = if (state.avatars.userAvatar != null) "已自定义" else "默认头像"
+            val a = if (state.avatars.aiAvatar != null) "已自定义" else "默认头像"
+            "我的：$u · AI：$a"
+        }
+        SettingsCategory.MEMORY ->
+            (if (form.memoryEnabled) "长期记忆已开启" else "长期记忆已关闭") +
+                (if (form.autoOrganizeMemory) " · 自动整理摘要" else " · 手动整理摘要")
+        SettingsCategory.GENERATION ->
+            "温度 ${form.temperature} · 输出上限 ${form.maxTokens} · 原文缓冲 ${form.contextMessages} 条"
+        SettingsCategory.DATA -> "导出 / 导入 ZIP 备份 · DeepSeek 分享链接导入"
+        SettingsCategory.HOME ->
+            "推荐提问${if (form.suggestionsEnabled) "已开启" else "已关闭"} · 群组模式${if (form.groupModeEnabled) "已开启" else "已关闭"}"
+        SettingsCategory.ABOUT -> "当前版本 v${BuildConfig.VERSION_NAME} · 更新与崩溃日志"
+    }
+
+    fun entryFor(cat: SettingsCategory): SettingsEntryRow =
+        SettingsEntryRow(category = cat, summary = summaryFor(cat), onClick = { selectedCategory = cat })
+
+    val avatarSection: @Composable () -> Unit = {
+        SettingsSection(title = "个性化头像", description = "分别设置你与 AI 的头像，图片会复制到应用私有目录并长期保存。") {
+            AvatarSettingRow(
+                title = "我的头像",
+                path = state.avatars.userAvatar,
+                isUser = true,
+                onImport = { uri, isUser -> pendingCrop = uri to isUser },
+                onRemove = onRemoveAvatar,
             )
-        },
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-    ) { padding ->
-        Box(modifier = Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
-            Column(
-                modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth().verticalScroll(rememberScrollState())
-                    .navigationBarsPadding().padding(horizontal = 18.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                if (state.testingConnection) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                SettingsSection(title = "个性化头像", description = "分别设置你与 AI 的头像，图片会复制到应用私有目录并长期保存。") {
-                    AvatarSettingRow(
-                        title = "我的头像",
-                        path = state.avatars.userAvatar,
-                        isUser = true,
-                        onImport = { uri, isUser -> pendingCrop = uri to isUser },
-                        onRemove = onRemoveAvatar,
-                    )
-                    Spacer(Modifier.height(18.dp))
-                    AvatarSettingRow(
-                        title = "AI 头像",
-                        path = state.avatars.aiAvatar,
-                        isUser = false,
-                        onImport = { uri, isUser -> pendingCrop = uri to isUser },
-                        onRemove = onRemoveAvatar,
+            Spacer(Modifier.height(18.dp))
+            AvatarSettingRow(
+                title = "AI 头像",
+                path = state.avatars.aiAvatar,
+                isUser = false,
+                onImport = { uri, isUser -> pendingCrop = uri to isUser },
+                onRemove = onRemoveAvatar,
+            )
+        }
+    }
+    val appearanceSection: @Composable () -> Unit = {
+        SettingsSection(title = "外观", description = "手动切换深色与浅色模式，也可以跟随系统设置，选择后立即生效并长期保存。") {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                ThemeMode.entries.forEach { mode ->
+                    FilterChip(
+                        selected = form.themeMode == mode,
+                        onClick = {
+                            form = form.copy(themeMode = mode)
+                            onThemeChange(mode)
+                        },
+                        label = { Text(mode.label) },
                     )
                 }
-
-                SettingsSection(title = "外观", description = "手动切换深色与浅色模式，也可以跟随系统设置，选择后立即生效并长期保存。") {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        ThemeMode.entries.forEach { mode ->
-                            FilterChip(
-                                selected = form.themeMode == mode,
-                                onClick = {
-                                    form = form.copy(themeMode = mode)
-                                    onThemeChange(mode)
-                                },
-                                label = { Text(mode.label) },
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(14.dp))
-                    Text(
-                        "主题风格",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        ThemeStyle.entries.forEach { style ->
-                            FilterChip(
-                                selected = form.themeStyle == style,
-                                onClick = {
-                                    form = form.copy(themeStyle = style)
-                                    onThemeStyleChange(style)
-                                    if (style == ThemeStyle.CUSTOM) {
-                                        customThemeDraft = form.customThemeJson.ifBlank { customThemeTemplate() }
-                                        showCustomThemeEditor = true
-                                    }
-                                },
-                                label = { Text(style.label) },
-                            )
-                        }
-                    }
-                    if (form.themeStyle == ThemeStyle.CUSTOM) {
-                        Spacer(Modifier.height(6.dp))
-                        OutlinedButton(
-                            onClick = {
+            }
+            Spacer(Modifier.height(14.dp))
+            Text(
+                "主题风格",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                ThemeStyle.entries.forEach { style ->
+                    FilterChip(
+                        selected = form.themeStyle == style,
+                        onClick = {
+                            form = form.copy(themeStyle = style)
+                            onThemeStyleChange(style)
+                            if (style == ThemeStyle.CUSTOM) {
                                 customThemeDraft = form.customThemeJson.ifBlank { customThemeTemplate() }
                                 showCustomThemeEditor = true
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) { Text("编辑自定义主题") }
-                    }
-                    Spacer(Modifier.height(14.dp))
-                    Text(
-                        "配色来源",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    // 四个选项分两排显示，窄屏下不会被挤出屏幕
-                    ColorSourceOption.entries.chunked(2).forEach { rowOptions ->
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            rowOptions.forEach { option ->
-                                FilterChip(
-                                    selected = form.colorSource == option,
-                                    onClick = {
-                                        form = form.copy(colorSource = option)
-                                        onColorSourceChange(option)
-                                    },
-                                    label = { Text(option.label) },
-                                    modifier = Modifier.weight(1f),
-                                )
                             }
-                        }
-                        Spacer(Modifier.height(6.dp))
+                        },
+                        label = { Text(style.label) },
+                    )
+                }
+            }
+            if (form.themeStyle == ThemeStyle.CUSTOM) {
+                Spacer(Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = {
+                        customThemeDraft = form.customThemeJson.ifBlank { customThemeTemplate() }
+                        showCustomThemeEditor = true
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("编辑自定义主题") }
+            }
+            Spacer(Modifier.height(14.dp))
+            Text(
+                "配色来源",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(6.dp))
+            // 四个选项分两排显示，窄屏下不会被挤出屏幕
+            ColorSourceOption.entries.chunked(2).forEach { rowOptions ->
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    rowOptions.forEach { option ->
+                        FilterChip(
+                            selected = form.colorSource == option,
+                            onClick = {
+                                form = form.copy(colorSource = option)
+                                onColorSourceChange(option)
+                            },
+                            label = { Text(option.label) },
+                            modifier = Modifier.weight(1f),
+                        )
                     }
-                    Spacer(Modifier.height(8.dp))
+                }
+                Spacer(Modifier.height(6.dp))
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                accentSourceDescription(
+                    form.colorSource,
+                    state.chatBackgroundAccent,
+                    state.wallpaperAccent,
+                    state.systemAccent,
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(12.dp))
+            Text(
+                "当前配色",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(6.dp))
+            PalettePreviewRow()
+            Spacer(Modifier.height(6.dp))
+            OutlinedButton(
+                onClick = onRefreshAccents,
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("重新取色") }
+            Spacer(Modifier.height(14.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                val backgroundPath = state.avatars.chatBackground
+                if (backgroundPath != null) {
+                    AsyncImage(
+                        model = File(backgroundPath),
+                        contentDescription = "聊天背景",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.size(48.dp).clip(RoundedCornerShape(appStyle.radiusSmall)),
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(RoundedCornerShape(appStyle.radiusSmall))
+                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Rounded.Image,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                Spacer(Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("聊天背景", fontWeight = FontWeight.Medium)
                     Text(
-                        accentSourceDescription(
-                            form.colorSource,
-                            state.chatBackgroundAccent,
-                            state.wallpaperAccent,
-                            state.systemAccent,
-                        ),
+                        if (backgroundPath == null) "使用纯色背景" else "已使用自定义图片",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        "当前配色",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    PalettePreviewRow()
-                    Spacer(Modifier.height(6.dp))
-                    OutlinedButton(
-                        onClick = onRefreshAccents,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text("重新取色") }
-                    Spacer(Modifier.height(14.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        val backgroundPath = state.avatars.chatBackground
-                        if (backgroundPath != null) {
-                            AsyncImage(
-                                model = File(backgroundPath),
-                                contentDescription = "聊天背景",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.size(48.dp).clip(RoundedCornerShape(appStyle.radiusSmall)),
-                            )
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .clip(RoundedCornerShape(appStyle.radiusSmall))
-                                    .background(MaterialTheme.colorScheme.surfaceVariant),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    Icons.Rounded.Image,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                        Spacer(Modifier.width(14.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("聊天背景", fontWeight = FontWeight.Medium)
-                            Text(
-                                if (backgroundPath == null) "使用纯色背景" else "已使用自定义图片",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        TextButton(
-                            onClick = {
-                                backgroundPicker.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                                )
-                            },
-                        ) { Text("更换") }
-                        if (backgroundPath != null) {
-                            TextButton(onClick = onRemoveBackground) { Text("恢复默认") }
-                        }
-                    }
                 }
-
-                SettingsSection(
-                    title = "模型服务",
-                    description = "最多添加 4 个模型，名称不能重复。配置 2 个以上后，新对话可以切换模型。API 密钥由 Android Keystore 加密，仅保存在本机。",
-                ) {
-                    form.profiles.forEachIndexed { index, profile ->
-                        if (index > 0) {
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                            Spacer(Modifier.height(4.dp))
+                TextButton(
+                    onClick = {
+                        backgroundPicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                        )
+                    },
+                ) { Text("更换") }
+                if (backgroundPath != null) {
+                    TextButton(onClick = onRemoveBackground) { Text("恢复默认") }
+                }
+            }
+        }
+    }
+    val modelSection: @Composable () -> Unit = {
+        SettingsSection(
+            title = "模型服务",
+            description = "最多添加 4 个模型，名称不能重复。配置 2 个以上后，新对话可以切换模型。API 密钥由 Android Keystore 加密，仅保存在本机。",
+        ) {
+            form.profiles.forEachIndexed { index, profile ->
+                if (index > 0) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Spacer(Modifier.height(4.dp))
+                }
+                Text(
+                    profile.label,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = profile.baseUrl,
+                    onValueChange = { value ->
+                        form = form.copy(
+                            profiles = form.profiles.replaceAt(index, profile.copy(baseUrl = value)),
+                        )
+                    },
+                    label = { Text("API 地址") },
+                    supportingText = { Text("例如 https://api.deepseek.com/v1") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = profile.apiKey,
+                    onValueChange = { value ->
+                        form = form.copy(
+                            profiles = form.profiles.replaceAt(index, profile.copy(apiKey = value)),
+                        )
+                    },
+                    label = { Text("API 密钥") },
+                    placeholder = { Text("本地无鉴权服务可留空") },
+                    visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showKey = !showKey }) {
+                            Icon(if (showKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, "显示或隐藏密钥")
                         }
-                        Text(
-                            profile.label,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = profile.modelName,
+                    onValueChange = { value ->
+                        form = form.copy(
+                            profiles = form.profiles.replaceAt(index, profile.copy(modelName = value)),
                         )
-                        Spacer(Modifier.height(8.dp))
-                        OutlinedTextField(
-                            value = profile.baseUrl,
-                            onValueChange = { value ->
-                                form = form.copy(
-                                    profiles = form.profiles.replaceAt(index, profile.copy(baseUrl = value)),
-                                )
-                            },
-                            label = { Text("API 地址") },
-                            supportingText = { Text("例如 https://api.deepseek.com/v1") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
+                    },
+                    label = { Text("模型名称") },
+                    placeholder = { Text("deepseek-chat") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(12.dp))
+                ReasoningEffortRow(
+                    profile = profile,
+                    onChange = { effort, style ->
+                        form = form.copy(
+                            profiles = form.profiles.replaceAt(
+                                index,
+                                profile.copy(reasoningEffort = effort, reasoningStyle = style),
+                            ),
                         )
-                        Spacer(Modifier.height(8.dp))
-                        OutlinedTextField(
-                            value = profile.apiKey,
-                            onValueChange = { value ->
-                                form = form.copy(
-                                    profiles = form.profiles.replaceAt(index, profile.copy(apiKey = value)),
-                                )
-                            },
-                            label = { Text("API 密钥") },
-                            placeholder = { Text("本地无鉴权服务可留空") },
-                            visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
-                            trailingIcon = {
-                                IconButton(onClick = { showKey = !showKey }) {
-                                    Icon(if (showKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, "显示或隐藏密钥")
-                                }
-                            },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        OutlinedTextField(
-                            value = profile.modelName,
-                            onValueChange = { value ->
-                                form = form.copy(
-                                    profiles = form.profiles.replaceAt(index, profile.copy(modelName = value)),
-                                )
-                            },
-                            label = { Text("模型名称") },
-                            placeholder = { Text("deepseek-chat") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Spacer(Modifier.height(12.dp))
-                        ReasoningEffortRow(
-                            profile = profile,
-                            onChange = { effort, style ->
-                                form = form.copy(
-                                    profiles = form.profiles.replaceAt(
-                                        index,
-                                        profile.copy(reasoningEffort = effort, reasoningStyle = style),
-                                    ),
-                                )
-                            },
-                        )
-                        if (form.profiles.size > 1) {
-                            TextButton(
-                                onClick = {
-                                    val removed = profile
-                                    val remaining = form.profiles.filterIndexed { i, _ -> i != index }
-                                    form = form.copy(
-                                        profiles = remaining,
-                                        activeProfileId = if (form.activeProfileId == removed.id) {
-                                            remaining.firstOrNull()?.id
-                                        } else {
-                                            form.activeProfileId
-                                        },
-                                    )
+                    },
+                )
+                if (form.profiles.size > 1) {
+                    TextButton(
+                        onClick = {
+                            val removed = profile
+                            val remaining = form.profiles.filterIndexed { i, _ -> i != index }
+                            form = form.copy(
+                                profiles = remaining,
+                                activeProfileId = if (form.activeProfileId == removed.id) {
+                                    remaining.firstOrNull()?.id
+                                } else {
+                                    form.activeProfileId
                                 },
-                                modifier = Modifier.align(Alignment.End),
-                            ) { Text("移除这个模型") }
-                        }
-                    }
-                    if (form.profiles.size < ModelProfile.MAX_PROFILES) {
-                        Spacer(Modifier.height(8.dp))
-                        OutlinedButton(
-                            onClick = {
-                                val usedSlots = form.profiles.map { it.slot }.toSet()
-                                val slot = (1..ModelProfile.MAX_PROFILES).first { it !in usedSlots }
-                                form = form.copy(
-                                    profiles = form.profiles + ModelProfile(
-                                        id = "model-${System.currentTimeMillis()}",
-                                        slot = slot,
-                                        baseUrl = form.profiles.lastOrNull()?.baseUrl.orEmpty(),
-                                    ),
-                                )
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Icon(Icons.Rounded.Add, contentDescription = null)
-                            Spacer(Modifier.width(6.dp))
-                            Text("添加模型")
-                        }
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    OutlinedTextField(
-                        value = form.systemPrompt,
-                        onValueChange = { form = form.copy(systemPrompt = it) },
-                        label = { Text("全局系统提示词") },
-                        supportingText = { Text("单个对话可在「提示词与头像」里单独覆盖") },
-                        minLines = 3,
-                        maxLines = 6,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                            )
+                        },
+                        modifier = Modifier.align(Alignment.End),
+                    ) { Text("移除这个模型") }
                 }
-
-                SettingsSection(title = "Agent 长期记忆", description = "分层保存近期上下文、长期用户记忆和会话摘要，重启后仍然有效。") {
-                    SettingSwitch(
-                        title = "启用长期记忆",
-                        subtitle = "新对话中按需检索相关记忆",
-                        checked = form.memoryEnabled,
-                        onChange = { form = form.copy(memoryEnabled = it) },
-                    )
-                    SettingSwitch(
-                        title = "自动整理记忆与摘要",
-                        subtitle = "每 12 条新消息合并一次摘要；关掉后长对话不再有摘要，缓存命中会明显下降",
-                        checked = form.autoOrganizeMemory,
-                        onChange = { form = form.copy(autoOrganizeMemory = it) },
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedButton(
-                        onClick = onOpenMemories,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text("进入记忆中心") }
-                }
-
-                SettingsSection(
-                    title = "高级选项",
-                    description = "生成参数、首页推荐、群组模式、聊天记录导入导出。",
+            }
+            if (form.profiles.size < ModelProfile.MAX_PROFILES) {
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = {
+                        val usedSlots = form.profiles.map { it.slot }.toSet()
+                        val slot = (1..ModelProfile.MAX_PROFILES).first { it !in usedSlots }
+                        form = form.copy(
+                            profiles = form.profiles + ModelProfile(
+                                id = "model-${System.currentTimeMillis()}",
+                                slot = slot,
+                                baseUrl = form.profiles.lastOrNull()?.baseUrl.orEmpty(),
+                            ),
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
-                    OutlinedButton(
-                        onClick = { showAdvanced = !showAdvanced },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text(if (showAdvanced) "收起高级选项" else "展开高级选项") }
+                    Icon(Icons.Rounded.Add, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text("添加模型")
                 }
-
-                if (showAdvanced) {
-                    SettingsSection(
-                        title = "实验性功能（Beta）",
-                        description = "仍在测试的能力，行为和界面可能调整，建议先在小范围对话里试用。",
-                    ) {
-                        SettingSwitch(
-                            title = "群组模式（Beta）",
-                            subtitle = "把多个对话的智能体拉进同一个群聊，每条消息由所有成员依次回复",
-                            checked = form.groupModeEnabled,
-                            onChange = {
-                                form = form.copy(groupModeEnabled = it)
-                                onGroupModeChange(it)
-                            },
-                        )
-                    }
-
-                    SettingsSection(
-                        title = "生成参数",
-                        description = "按模型服务能力调整，较大的上下文会消耗更多 Token。「最大输出 Token」太小会导致长回答被截断。",
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("随机性 Temperature", modifier = Modifier.weight(1f))
-                            Text(String.format("%.1f", form.temperature), color = MaterialTheme.colorScheme.primary)
-                        }
-                        Slider(
-                            value = form.temperature.toFloat(),
-                            onValueChange = { form = form.copy(temperature = it.toDouble()) },
-                            valueRange = 0f..2f,
-                            steps = 19,
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            OutlinedTextField(
-                                value = form.maxTokens.toString(),
-                                onValueChange = { value -> value.filter(Char::isDigit).toIntOrNull()?.let { form = form.copy(maxTokens = it) } },
-                                label = { Text("最大输出 Token") },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                singleLine = true,
-                                modifier = Modifier.weight(1f),
-                            )
-                            OutlinedTextField(
-                                value = form.contextMessages.toString(),
-                                onValueChange = { value -> value.filter(Char::isDigit).toIntOrNull()?.let { form = form.copy(contextMessages = it) } },
-                                label = { Text("摘要外原文条数") },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                singleLine = true,
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
+            }
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(
+                value = form.systemPrompt,
+                onValueChange = { form = form.copy(systemPrompt = it) },
+                label = { Text("全局系统提示词") },
+                supportingText = { Text("单个对话可在「提示词与头像」里单独覆盖") },
+                minLines = 3,
+                maxLines = 6,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+    val memorySection: @Composable () -> Unit = {
+        SettingsSection(title = "Agent 长期记忆", description = "分层保存近期上下文、长期用户记忆和会话摘要，重启后仍然有效。") {
+            SettingSwitch(
+                title = "启用长期记忆",
+                subtitle = "新对话中按需检索相关记忆",
+                checked = form.memoryEnabled,
+                onChange = { form = form.copy(memoryEnabled = it) },
+            )
+            SettingSwitch(
+                title = "自动整理记忆与摘要",
+                subtitle = "每 12 条新消息合并一次摘要；关掉后长对话不再有摘要，缓存命中会明显下降",
+                checked = form.autoOrganizeMemory,
+                onChange = { form = form.copy(autoOrganizeMemory = it) },
+            )
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = onOpenMemories,
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("进入记忆中心") }
+        }
+    }
+    val generationSection: @Composable () -> Unit = {
+        SettingsSection(
+                title = "生成参数",
+                description = "按模型服务能力调整，较大的上下文会消耗更多 Token。「最大输出 Token」太小会导致长回答被截断。",
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("随机性 Temperature", modifier = Modifier.weight(1f))
+                    Text(String.format(java.util.Locale.ROOT, "%.1f", form.temperature), color = MaterialTheme.colorScheme.primary)
+                }
+                Slider(
+                    value = form.temperature.toFloat(),
+                    onValueChange = { form = form.copy(temperature = it.toDouble()) },
+                    valueRange = 0f..2f,
+                    steps = 19,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedTextField(
+                        value = form.maxTokens.toString(),
+                        onValueChange = { value -> value.filter(Char::isDigit).toIntOrNull()?.let { form = form.copy(maxTokens = it) } },
+                        label = { Text("最大输出 Token") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = form.contextMessages.toString(),
+                        onValueChange = { value -> value.filter(Char::isDigit).toIntOrNull()?.let { form = form.copy(contextMessages = it) } },
+                        label = { Text("摘要外原文条数") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Text(
+                    "摘要/大纲之外额外保留多少条原文。生成摘要后，每轮会带上摘要之后的全部原文，" +
+                        "窗口起点固定不动，请求前缀逐字一致，前缀缓存才能持续命中。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+    }
+    val dataSection: @Composable () -> Unit = {
+        SettingsSection(
+                title = "聊天记录",
+                description = "把单个对话连同图片、附件打包成一个 zip 存到系统下载目录；也可以从 zip 导入，导入的对话会作为新会话出现，不会覆盖原有记录。",
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = { showExportPicker = true },
+                        enabled = !state.archiving && state.conversations.isNotEmpty(),
+                        modifier = Modifier.weight(1f),
+                    ) { Text("导出对话") }
+                    OutlinedButton(
+                        onClick = { importPicker.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
+                        enabled = !state.archiving,
+                        modifier = Modifier.weight(1f),
+                    ) { Text("导入聊天记录") }
+                }
+                Spacer(Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = { showDeepseekImport = true },
+                    enabled = !state.archiving,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(Icons.Rounded.Link, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("从 DeepSeek 分享链接导入")
+                }
+                if (state.archiving) {
+                    Spacer(Modifier.height(10.dp))
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    state.importStage?.let {
+                        Spacer(Modifier.height(6.dp))
                         Text(
-                            "摘要/大纲之外额外保留多少条原文。生成摘要后，每轮会带上摘要之后的全部原文，" +
-                                "窗口起点固定不动，请求前缀逐字一致，前缀缓存才能持续命中。",
+                            it,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-
-                    SettingsSection(
-                        title = "聊天记录",
-                        description = "把单个对话连同图片、附件打包成一个 zip 存到系统下载目录；也可以从 zip 导入，导入的对话会作为新会话出现，不会覆盖原有记录。",
-                    ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-                            OutlinedButton(
-                                onClick = { showExportPicker = true },
-                                enabled = !state.archiving && state.conversations.isNotEmpty(),
-                                modifier = Modifier.weight(1f),
-                            ) { Text("导出对话") }
-                            OutlinedButton(
-                                onClick = { importPicker.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
-                                enabled = !state.archiving,
-                                modifier = Modifier.weight(1f),
-                            ) { Text("导入聊天记录") }
-                        }
-                        Spacer(Modifier.height(10.dp))
-                        OutlinedButton(
-                            onClick = { showDeepseekImport = true },
-                            enabled = !state.archiving,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Icon(Icons.Rounded.Link, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("从 DeepSeek 分享链接导入")
-                        }
-                        if (state.archiving) {
-                            Spacer(Modifier.height(10.dp))
-                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                            state.importStage?.let {
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    it,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-
-                    SettingsSection(
-                        title = "首页",
-                        description = "控制开启新对话时首页显示的内容。关闭推荐后不会再消耗 Token 生成开场问题。",
-                    ) {
-                        SettingSwitch(
-                            title = "显示推荐提问",
-                            subtitle = "首页的三个 AI 推荐问题与「换一批」按钮",
-                            checked = form.suggestionsEnabled,
-                            onChange = {
-                                form = form.copy(suggestionsEnabled = it)
-                                onSuggestionsChange(it)
-                            },
-                        )
-                    }
                 }
+            }
+    }
+    val homeSection: @Composable () -> Unit = {
+        SettingsSection(
+                title = "首页",
+                description = "控制开启新对话时首页显示的内容。关闭推荐后不会再消耗 Token 生成开场问题。",
+            ) {
+                SettingSwitch(
+                    title = "显示推荐提问",
+                    subtitle = "首页的三个 AI 推荐问题与「换一批」按钮",
+                    checked = form.suggestionsEnabled,
+                    onChange = {
+                        form = form.copy(suggestionsEnabled = it)
+                        onSuggestionsChange(it)
+                    },
+                )
+            }
 
-                SettingsSection(
-                    title = "关于",
-                    description = "当前版本 v${BuildConfig.VERSION_NAME} · 开源地址 github.com/hailuo2456/LanYan",
-                ) {
-                    OutlinedButton(
-                        onClick = onCheckUpdate,
-                        enabled = !state.checkingUpdate,
+        SettingsSection(
+                title = "实验性功能（Beta）",
+                description = "仍在测试的能力，行为和界面可能调整，建议先在小范围对话里试用。",
+            ) {
+                SettingSwitch(
+                    title = "群组模式（Beta）",
+                    subtitle = "把多个对话的智能体拉进同一个群聊，每条消息由所有成员依次回复",
+                    checked = form.groupModeEnabled,
+                    onChange = {
+                        form = form.copy(groupModeEnabled = it)
+                        onGroupModeChange(it)
+                    },
+                )
+            }
+    }
+    val aboutSection: @Composable () -> Unit = {
+        SettingsSection(
+            title = "关于",
+            description = "当前版本 v${BuildConfig.VERSION_NAME} · 开源地址 github.com/hailuo2456/LanYan",
+        ) {
+            OutlinedButton(
+                onClick = onCheckUpdate,
+                enabled = !state.checkingUpdate,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                if (state.checkingUpdate) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                    )
+                } else {
+                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(if (state.checkingUpdate) "正在检查…" else "检查更新")
+            }
+            state.updateInfo?.let { info ->
+                Spacer(Modifier.height(12.dp))
+                if (info.hasUpdate) {
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        ),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        if (state.checkingUpdate) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Text(
+                                "发现新版本 v${info.latestVersion}",
+                                fontWeight = FontWeight.SemiBold,
                             )
-                        } else {
-                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        Text(if (state.checkingUpdate) "正在检查…" else "检查更新")
-                    }
-                    state.updateInfo?.let { info ->
-                        Spacer(Modifier.height(12.dp))
-                        if (info.hasUpdate) {
-                            Card(
-                                colors = CardDefaults.cardColors(
-                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                ),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Column(modifier = Modifier.padding(14.dp)) {
-                                    Text(
-                                        "发现新版本 v${info.latestVersion}",
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                    if (info.releaseNotes.isNotBlank()) {
-                                        Spacer(Modifier.height(6.dp))
-                                        Text(
-                                            info.releaseNotes,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            maxLines = 6,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
+                            if (info.releaseNotes.isNotBlank()) {
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    info.releaseNotes,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 6,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Spacer(Modifier.height(12.dp))
+                            when {
+                                state.downloadedApkPath != null -> {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        Button(
+                                            onClick = onInstallUpdate,
+                                            modifier = Modifier.weight(1f),
+                                        ) { Text("立即安装") }
+                                        OutlinedButton(onClick = onDismissUpdate) { Text("稍后") }
                                     }
-                                    Spacer(Modifier.height(12.dp))
-                                    when {
-                                        state.downloadedApkPath != null -> {
-                                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                                Button(
-                                                    onClick = onInstallUpdate,
-                                                    modifier = Modifier.weight(1f),
-                                                ) { Text("立即安装") }
-                                                OutlinedButton(onClick = onDismissUpdate) { Text("稍后") }
-                                            }
+                                }
+                                state.downloadProgress != null -> {
+                                    val progress = state.downloadProgress
+                                    Text(
+                                        "正在下载… ${(progress * 100).toInt()}%",
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                    Spacer(Modifier.height(8.dp))
+                                    LinearProgressIndicator(
+                                        progress = { progress },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                                else -> {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        if (info.hasApkAsset) {
+                                            Button(
+                                                onClick = onDownloadUpdate,
+                                                modifier = Modifier.weight(1f),
+                                            ) { Text("下载更新") }
                                         }
-                                        state.downloadProgress != null -> {
-                                            val progress = state.downloadProgress
-                                            Text(
-                                                "正在下载… ${(progress * 100).toInt()}%",
-                                                style = MaterialTheme.typography.bodySmall,
-                                            )
-                                            Spacer(Modifier.height(8.dp))
-                                            LinearProgressIndicator(
-                                                progress = { progress },
-                                                modifier = Modifier.fillMaxWidth(),
-                                            )
-                                        }
-                                        else -> {
-                                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                                if (info.hasApkAsset) {
-                                                    Button(
-                                                        onClick = onDownloadUpdate,
-                                                        modifier = Modifier.weight(1f),
-                                                    ) { Text("下载更新") }
-                                                }
-                                                OutlinedButton(onClick = { openUrl(info.releasePageUrl) }) {
-                                                    Text(if (info.hasApkAsset) "网页查看" else "打开下载页")
-                                                }
-                                            }
+                                        OutlinedButton(onClick = { openUrl(info.releasePageUrl) }) {
+                                            Text(if (info.hasApkAsset) "网页查看" else "打开下载页")
                                         }
                                     }
                                 }
                             }
+                        }
+                    }
+                } else {
+                    Text(
+                        "已是最新版本（v${info.latestVersion}）",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            if (CrashLogger.hasLog(context)) {
+                Spacer(Modifier.height(12.dp))
+                OutlinedButton(
+                    onClick = {
+                        crashLogText = CrashLogger.read(context).orEmpty()
+                        showCrashLog = true
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("查看上次崩溃日志") }
+            }
+        }
+    }
+
+    val sectionContent: @Composable (SettingsCategory) -> Unit = { cat ->
+        when (cat) {
+            SettingsCategory.MODEL -> modelSection()
+            SettingsCategory.APPEARANCE -> appearanceSection()
+            SettingsCategory.AVATAR -> avatarSection()
+            SettingsCategory.MEMORY -> memorySection()
+            SettingsCategory.GENERATION -> generationSection()
+            SettingsCategory.DATA -> dataSection()
+            SettingsCategory.HOME -> homeSection()
+            SettingsCategory.ABOUT -> aboutSection()
+        }
+    }
+
+    val saveActions: @Composable () -> Unit = {
+        val resolvedProfile = form.resolveProfile()
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(
+                onClick = test@{
+                    val cleaned = cleanedProfiles() ?: return@test
+                    val base = form.copy(profiles = cleaned)
+                    onTest(base.withProfile(base.resolveProfile()))
+                },
+                enabled = !state.testingConnection &&
+                    resolvedProfile?.baseUrl?.isNotBlank() == true &&
+                    resolvedProfile.modelName.isNotBlank(),
+                modifier = Modifier.weight(1f),
+            ) { Text(if (state.testingConnection) "正在连接…" else "测试连接") }
+            Button(
+                onClick = save@{
+                    val cleaned = cleanedProfiles() ?: return@save
+                    val active = form.activeProfileId
+                        ?.takeIf { id -> cleaned.any { it.id == id } }
+                        ?: cleaned.firstOrNull()?.id
+                    onSave(
+                        form.copy(
+                            profiles = cleaned,
+                            activeProfileId = active,
+                            baseUrl = cleaned.firstOrNull()?.baseUrl ?: form.baseUrl,
+                            model = cleaned.firstOrNull()?.modelName ?: form.model,
+                        ),
+                    )
+                },
+                modifier = Modifier.weight(1f),
+            ) { Text("保存设置") }
+        }
+    }
+
+    Scaffold(
+        containerColor = pageBg,
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        selectedCategory?.title ?: "设置",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Medium,
+                    )
+                },
+                navigationIcon = {
+                    IconButton(onClick = { if (selectedCategory != null) selectedCategory = null else onBack() }) {
+                        Icon(Icons.Rounded.ArrowBack, "返回")
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = pageBg),
+            )
+        },
+        snackbarHost = { LanYanSnackbarHost(snackbarHostState) },
+    ) { padding ->
+        AnimatedContent(
+            targetState = selectedCategory,
+            transitionSpec = {
+                val forward = targetState != null
+                val enterOffset: (Int) -> Int = if (forward) ({ it / 4 }) else ({ -it / 4 })
+                val exitOffset: (Int) -> Int = if (forward) ({ -it / 8 }) else ({ it / 8 })
+                (fadeIn(tween(220)) + slideInHorizontally(tween(260), initialOffsetX = enterOffset)) togetherWith
+                    (fadeOut(tween(160)) + slideOutHorizontally(tween(220), targetOffsetX = exitOffset))
+            },
+            label = "settingsCategorySwitch",
+            modifier = Modifier.fillMaxSize().padding(padding),
+        ) { cat ->
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                Column(
+                    modifier = Modifier
+                        .widthIn(max = 760.dp)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    if (cat == null) {
+                        SettingsSearchBar(
+                            query = searchQuery,
+                            onQueryChange = { searchQuery = it },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        if (state.testingConnection) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        val q = searchQuery.trim()
+                        if (q.isEmpty()) {
+                            SETTINGS_HOME_GROUPS.forEach { group ->
+                                SettingsGroupCard(entries = group.map { entryFor(it) })
+                            }
                         } else {
+                            val matches = SettingsCategory.entries.filter { entry ->
+                                matchesSettingsQuery(q, entry.title, summaryFor(entry), entry.keywords)
+                            }
                             Text(
-                                "已是最新版本（v${info.latestVersion}）",
+                                if (matches.isEmpty()) "没有找到与「$q」相关的设置，换个关键词试试" else "找到 ${matches.size} 项相关设置",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(start = 8.dp, top = 2.dp, bottom = 2.dp),
                             )
+                            if (matches.isNotEmpty()) {
+                                SettingsGroupCard(entries = matches.map { entryFor(it) })
+                            }
                         }
-                    }
-                    if (CrashLogger.hasLog(context)) {
-                        Spacer(Modifier.height(12.dp))
-                        OutlinedButton(
-                            onClick = {
-                                crashLogText = CrashLogger.read(context).orEmpty()
-                                showCrashLog = true
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) { Text("查看上次崩溃日志") }
+                        saveActions()
+                        Spacer(Modifier.height(10.dp))
+                    } else {
+                        sectionContent(cat)
+                        saveActions()
+                        Spacer(Modifier.height(10.dp))
                     }
                 }
-
-                fun cleanedProfiles(): List<ModelProfile>? {
-                    val cleaned = form.profiles
-                        .map {
-                            it.copy(
-                                baseUrl = it.baseUrl.trim(),
-                                apiKey = it.apiKey.trim(),
-                                modelName = it.modelName.trim(),
-                            )
-                        }
-                        .filter { it.modelName.isNotBlank() || it.baseUrl.isNotBlank() }
-                    if (cleaned.any { it.baseUrl.isBlank() || it.modelName.isBlank() }) {
-                        scope.launch { snackbarHostState.showSnackbar("请把每个模型的地址和名称填写完整") }
-                        return null
-                    }
-                    val names = cleaned.map { it.modelName.lowercase() }
-                    if (names.size != names.toSet().size) {
-                        scope.launch { snackbarHostState.showSnackbar("模型名称不能重复") }
-                        return null
-                    }
-                    return cleaned
-                }
-
-                val resolvedProfile = form.resolveProfile()
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-                    OutlinedButton(
-                        onClick = test@{
-                            val cleaned = cleanedProfiles() ?: return@test
-                            val base = form.copy(profiles = cleaned)
-                            onTest(base.withProfile(base.resolveProfile()))
-                        },
-                        enabled = !state.testingConnection &&
-                            resolvedProfile?.baseUrl?.isNotBlank() == true &&
-                            resolvedProfile.modelName.isNotBlank(),
-                        modifier = Modifier.weight(1f),
-                    ) { Text(if (state.testingConnection) "正在连接…" else "测试连接") }
-                    Button(
-                        onClick = save@{
-                            val cleaned = cleanedProfiles() ?: return@save
-                            val active = form.activeProfileId
-                                ?.takeIf { id -> cleaned.any { it.id == id } }
-                                ?: cleaned.firstOrNull()?.id
-                            onSave(
-                                form.copy(
-                                    profiles = cleaned,
-                                    activeProfileId = active,
-                                    baseUrl = cleaned.firstOrNull()?.baseUrl ?: form.baseUrl,
-                                    model = cleaned.firstOrNull()?.modelName ?: form.model,
-                                ),
-                            )
-                        },
-                        modifier = Modifier.weight(1f),
-                    ) { Text("保存设置") }
-                }
-                Spacer(Modifier.height(18.dp))
             }
         }
     }
@@ -847,7 +961,7 @@ fun SettingsScreen(
     }
 
     if (showCustomThemeEditor) {
-        AlertDialog(
+        LanYanAlertDialog(
             onDismissRequest = { showCustomThemeEditor = false },
             title = { Text("自定义主题") },
             text = {
@@ -887,7 +1001,7 @@ fun SettingsScreen(
     }
 
     if (showCrashLog) {
-        AlertDialog(
+        LanYanAlertDialog(
             onDismissRequest = { showCrashLog = false },
             title = { Text("上次崩溃日志") },
             text = {
@@ -921,7 +1035,7 @@ private fun DeepseekImportDialog(
 ) {
     var link by remember { mutableStateOf("") }
     val valid = remember(link) { DeepseekShareParser.extractShareId(link) != null }
-    AlertDialog(
+    LanYanAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("从 DeepSeek 导入") },
         text = {
@@ -965,7 +1079,7 @@ private fun ExportConversationDialog(
     onPick: (String) -> Unit,
 ) {
     var selectedId by remember { mutableStateOf<String?>(conversations.firstOrNull()?.id) }
-    AlertDialog(
+    LanYanAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("选择要导出的对话") },
         text = {
@@ -1018,46 +1132,59 @@ private fun ExportConversationDialog(
 }
 
 @Composable
-private fun SettingsSection(title: String, description: String, content: @Composable () -> Unit) {
-    val appStyle = LocalAppStyle.current
-    if (appStyle.settingsStyle == SettingsStyle.GROUPED) {
-        // 分组风格：小标题在卡片外，卡片内只放内容
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 6.dp, bottom = 6.dp),
-            )
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            ) {
-                Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-                    if (description.isNotBlank()) {
-                        Text(
-                            description,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(bottom = 12.dp),
-                        )
-                    }
-                    content()
-                }
-            }
-        }
-        return
+private fun SettingsSection(
+    title: String,
+    description: String,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val isDark = MaterialTheme.colorScheme.surface.red < 0.5f
+    val cardColor = if (isDark) {
+        MaterialTheme.colorScheme.surfaceContainer
+    } else {
+        MaterialTheme.colorScheme.surface
     }
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    val (badgeIcon, badgeHue) = sectionBadgeFor(title)
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(28.dp),
+        color = cardColor,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
     ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(18.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp, bottom = 16.dp))
+        Column(modifier = Modifier.fillMaxWidth().padding(20.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (badgeIcon != null) {
+                    SettingsIconBadge(icon = badgeIcon, hue = badgeHue, size = 36.dp)
+                    Spacer(Modifier.width(12.dp))
+                }
+                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            }
+            if (description.isNotBlank()) {
+                Text(
+                    description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp, bottom = 14.dp),
+                )
+            } else {
+                Spacer(Modifier.height(12.dp))
+            }
             content()
         }
     }
+}
+
+private fun sectionBadgeFor(title: String): Pair<androidx.compose.ui.graphics.vector.ImageVector?, Float> = when (title) {
+    "个性化头像" -> SettingsCategory.AVATAR.icon to SettingsCategory.AVATAR.hue
+    "外观" -> SettingsCategory.APPEARANCE.icon to SettingsCategory.APPEARANCE.hue
+    "模型服务" -> SettingsCategory.MODEL.icon to SettingsCategory.MODEL.hue
+    "Agent 长期记忆" -> SettingsCategory.MEMORY.icon to SettingsCategory.MEMORY.hue
+    "生成参数" -> SettingsCategory.GENERATION.icon to SettingsCategory.GENERATION.hue
+    "聊天记录" -> SettingsCategory.DATA.icon to SettingsCategory.DATA.hue
+    "首页" -> SettingsCategory.HOME.icon to SettingsCategory.HOME.hue
+    "实验性功能（Beta）" -> SettingsCategory.HOME.icon to SettingsCategory.HOME.hue
+    "关于" -> SettingsCategory.ABOUT.icon to SettingsCategory.ABOUT.hue
+    else -> null to 220f
 }
 
 @Composable

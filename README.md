@@ -9,7 +9,7 @@
 ![Platform](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.0.21-7F52FF?logo=kotlin&logoColor=white)
 ![Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white)
-![Version](https://img.shields.io/badge/version-1.23.1-blue)
+![Version](https://img.shields.io/badge/version-1.24.0-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
 ---
@@ -55,6 +55,9 @@
 - **主题风格**：内置澜言与 DeepSeek 风格，默认使用官方 demo 配色与布局；支持自定义配色、圆角、侧边栏与设置页风格（功能在所有主题下保持一致）
 - **配色来源与动态取色**：设置 → 外观 可选「自动 / 系统取色 / 应用内取色 / 固定配色」；应用内取色直接从聊天背景图（没有则读系统壁纸）提取代表色并用 OKLab 生成整套 Material 色调，专治部分 ROM 系统壁纸取色不生效的问题；系统取色走 Material You（Android 12+），圆角统一 Material 3 圆润造型；自定义主题里写死的配色不受影响，老版开关配置自动迁移
 - **品牌 logo**：侧边栏顶部的「澜言」文字换成去蓝底的澜言标记（圆环 + 水波，与桌面图标同形），深浅主题都清晰
+- **Android 17 风格设置页**：顶部大胶囊搜索栏（真实按功能名、关键词与当前状态过滤），首页是彩色圆角图标徽章 + 标题 + 当前状态副标题的分组圆角卡片；点进分类平滑切换子页，支持系统返回手势逐级退回，所有原有设置项保留
+- **弹窗与过渡动画统一**：所有弹窗统一 28dp 大圆角 + 主题容器色，进出带缩放淡入淡出；侧边栏会话菜单展开/收起带缩放动画；Snackbar 改为深色不刺眼的圆角胶囊；下拉菜单圆角加大；页面切换带轻微滑动 + 淡入淡出
+- **LanYan Sans 字体**：内置基于开源 Noto Sans SC 裁剪常用汉字的三个字重（SIL OFL 1.1，许可证见 `app/src/main/assets/licenses/OFL-NotoSansSC.txt`），全局统一现代黑体与字距，生僻字自动回退系统字体
 - **思考强度**：可为支持推理的模型设置默认 / 低 / 中 / 高，自动适配各家不同的参数格式
 - **顶栏思考强度**：模型框旁边直接改档位，对话开始之后也能随时调，改完下一轮就生效，只影响这一条对话（同模型的其他对话不受影响）；模型不接收思考参数时控件置灰并说明原因
 - **思考过程展示**：推理模型的思考内容以可折叠区块显示，点击展开 / 收起，并标注耗时
@@ -82,9 +85,9 @@
 
 ## 🚀 下载与安装
 
-[![Download APK](https://img.shields.io/badge/下载-LanYan--1.23.1.apk-2ea44f?logo=android&logoColor=white)](https://github.com/hailuo2456/LanYan/releases/latest)
+[![Download APK](https://img.shields.io/badge/下载-LanYan--1.24.0.apk-2ea44f?logo=android&logoColor=white)](https://github.com/hailuo2456/LanYan/releases/latest)
 
-点击上方按钮前往 [Releases](https://github.com/hailuo2456/LanYan/releases) 下载最新的 `LanYan-1.23.1.apk`，源码压缩包也在同一页面提供。
+点击上方按钮前往 [Releases](https://github.com/hailuo2456/LanYan/releases) 下载最新的 `LanYan-1.24.0.apk`，源码压缩包也在同一页面提供。
 
 > 想体验旧版？见 [历史版本归档（1.0.0 – 1.4.0）](https://github.com/hailuo2456/LanYan/releases/tag/legacy-builds)（已废弃的液态玻璃 Beta 未收录）。
 

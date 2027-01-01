@@ -8,6 +8,11 @@
         <item name="android:windowActionModeOverlay">true</item>
     </style>
 
+    <style name="LanYanDialogWindowAnim">
+        <item name="android:windowEnterAnimation">@anim/lanyan_dialog_enter</item>
+        <item name="android:windowExitAnimation">@anim/lanyan_dialog_exit</item>
+    </style>
+
     <style name="Theme.LanYan.Splash" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">@color/splash_background</item>
         <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_logo</item>

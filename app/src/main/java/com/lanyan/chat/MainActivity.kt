@@ -8,6 +8,8 @@ import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.LaunchedEffect
@@ -65,8 +67,18 @@ class MainActivity : ComponentActivity() {
                     NavHost(
                         navController = navController,
                         startDestination = "chat",
-                        enterTransition = { fadeIn(tween(180)) },
-                        exitTransition = { fadeOut(tween(120)) },
+                        enterTransition = {
+                            fadeIn(tween(240)) + slideInHorizontally(tween(260), initialOffsetX = { it / 10 })
+                        },
+                        exitTransition = {
+                            fadeOut(tween(160)) + slideOutHorizontally(tween(220), targetOffsetX = { -it / 12 })
+                        },
+                        popEnterTransition = {
+                            fadeIn(tween(240)) + slideInHorizontally(tween(260), initialOffsetX = { -it / 10 })
+                        },
+                        popExitTransition = {
+                            fadeOut(tween(160)) + slideOutHorizontally(tween(220), targetOffsetX = { it / 12 })
+                        },
                     ) {
                         composable("chat") {
                             ChatScreen(

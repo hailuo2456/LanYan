@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -61,7 +60,7 @@ fun ConversationSettingsDialog(
         if (uri != null) cropUri = uri
     }
 
-    AlertDialog(
+    LanYanAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("提示词与头像") },
         text = {
@@ -93,9 +92,9 @@ fun ConversationSettingsDialog(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 // 提示词都在同一个框里，分成「人设」和「历史提示词」两段，都可以直接改。
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    color = MaterialTheme.colorScheme.surface,
+                    shape = RoundedCornerShape(20.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(
@@ -111,6 +110,8 @@ fun ConversationSettingsDialog(
                             supportingText = { Text("留空则使用全局提示词，只影响本对话") },
                             minLines = 3,
                             maxLines = 6,
+                            shape = RoundedCornerShape(16.dp),
+                            colors = promptFieldColors(),
                             modifier = Modifier.fillMaxWidth(),
                         )
                         if (historyPrompt != null && onSaveHistoryPrompt != null) {
@@ -134,6 +135,8 @@ fun ConversationSettingsDialog(
                                 },
                                 minLines = 4,
                                 maxLines = 10,
+                                shape = RoundedCornerShape(16.dp),
+                                colors = promptFieldColors(),
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
@@ -166,6 +169,15 @@ fun ConversationSettingsDialog(
 }
 
 private enum class AvatarTarget { AI, USER }
+
+/** 输入框默认边框在深色下偏白、发硬；这里调柔和，聚焦时再亮起主色。 */
+@Composable
+private fun promptFieldColors() = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+    unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+    focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+    unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+    focusedContainerColor = MaterialTheme.colorScheme.surface,
+)
 
 @Composable
 private fun ColumnScope.AvatarSettingRow(

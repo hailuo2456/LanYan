@@ -6,6 +6,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
@@ -15,8 +16,14 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.lanyan.chat.R
 import com.lanyan.chat.data.model.ColorSourceOption
 import com.lanyan.chat.data.model.ThemeMode
 import com.lanyan.chat.data.model.ThemeStyle
@@ -25,6 +32,43 @@ import kotlinx.serialization.json.Json
 import kotlin.math.roundToInt
 
 val BrandBlue = Color(0xFF3964FE)
+
+/**
+ * LanYan Sans：基于开源 Noto Sans SC（SIL OFL 1.1，见 assets/licenses/OFL-NotoSansSC.txt）
+ * 裁剪常用汉字与符号的 400/500/700 三个字重。
+ *
+ * 生僻字不在子集内时由系统自动回退到设备默认中文字体，不会出现方块字。
+ */
+internal val LanYanFontFamily = FontFamily(
+    Font(R.font.lanyan_sans_regular, FontWeight.Normal),
+    Font(R.font.lanyan_sans_medium, FontWeight.Medium),
+    Font(R.font.lanyan_sans_bold, FontWeight.Bold),
+    Font(R.font.lanyan_sans_medium, FontWeight.SemiBold),
+)
+
+private fun TextStyle.withAppFont(spacing: Float = -0.15f): TextStyle =
+    copy(fontFamily = LanYanFontFamily, letterSpacing = (letterSpacing.value + spacing).sp)
+
+private val baseAppTypography = Typography()
+
+/** 全局统一字体与字距：标题略收紧字距，更接近 Android 17 / Material 3 的现代排版。 */
+internal val AppTypography: Typography = baseAppTypography.copy(
+    displayLarge = baseAppTypography.displayLarge.withAppFont(-0.3f),
+    displayMedium = baseAppTypography.displayMedium.withAppFont(-0.25f),
+    displaySmall = baseAppTypography.displaySmall.withAppFont(-0.2f),
+    headlineLarge = baseAppTypography.headlineLarge.withAppFont(-0.2f),
+    headlineMedium = baseAppTypography.headlineMedium.withAppFont(-0.2f),
+    headlineSmall = baseAppTypography.headlineSmall.withAppFont(-0.15f),
+    titleLarge = baseAppTypography.titleLarge.withAppFont(-0.15f),
+    titleMedium = baseAppTypography.titleMedium.withAppFont(-0.1f),
+    titleSmall = baseAppTypography.titleSmall.withAppFont(-0.1f),
+    bodyLarge = baseAppTypography.bodyLarge.withAppFont(-0.1f),
+    bodyMedium = baseAppTypography.bodyMedium.withAppFont(-0.05f),
+    bodySmall = baseAppTypography.bodySmall.withAppFont(-0.05f),
+    labelLarge = baseAppTypography.labelLarge.withAppFont(),
+    labelMedium = baseAppTypography.labelMedium.withAppFont(0f),
+    labelSmall = baseAppTypography.labelSmall.withAppFont(0f),
+)
 private val LightColors = lightColorScheme(
     primary = BrandBlue,
     onPrimary = Color.White,
@@ -547,25 +591,26 @@ fun LanYanTheme(
     }
     val shapes = if (materialStyle) {
         Shapes(
-            extraSmall = RoundedCornerShape(4.dp),
-            small = RoundedCornerShape(8.dp),
-            medium = RoundedCornerShape(12.dp),
-            large = RoundedCornerShape(16.dp),
+            extraSmall = RoundedCornerShape(12.dp),
+            small = RoundedCornerShape(10.dp),
+            medium = RoundedCornerShape(14.dp),
+            large = RoundedCornerShape(20.dp),
             extraLarge = RoundedCornerShape(28.dp),
         )
     } else {
         Shapes(
-            extraSmall = RoundedCornerShape(appStyle.radiusTiny),
-            small = RoundedCornerShape(appStyle.radiusSmall),
+            // extraSmall 驱动下拉菜单/Tooltip 默认圆角：至少 12dp，避免 4dp 老方框感。
+            extraSmall = RoundedCornerShape(maxOf(12.dp, appStyle.radiusSmall)),
+            small = RoundedCornerShape(maxOf(10.dp, appStyle.radiusSmall)),
             medium = RoundedCornerShape(appStyle.radiusMedium),
             large = RoundedCornerShape(appStyle.radiusLarge),
-            extraLarge = RoundedCornerShape(appStyle.radiusXLarge),
+            extraLarge = RoundedCornerShape(maxOf(26.dp, appStyle.radiusXLarge)),
         )
     }
     CompositionLocalProvider(LocalAppStyle provides appStyle) {
         MaterialTheme(
             colorScheme = colorScheme,
-            typography = MaterialTheme.typography,
+            typography = AppTypography,
             shapes = shapes,
             content = content,
         )

@@ -1,6 +1,10 @@
 package com.lanyan.chat.ui.components
 
 import android.graphics.Bitmap
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -32,7 +36,6 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -58,6 +61,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -77,6 +82,7 @@ import com.lanyan.chat.ui.theme.AppStyle
 import com.lanyan.chat.ui.theme.LocalAppStyle
 import com.lanyan.chat.ui.theme.SidebarStyle
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.LocalDate
@@ -299,7 +305,7 @@ fun ConversationDrawer(
 
     renaming?.let { conversation ->
         var title by remember(conversation.id) { mutableStateOf(conversation.title) }
-        AlertDialog(
+        LanYanAlertDialog(
             onDismissRequest = { renaming = null },
             title = { Text("重命名会话") },
             text = { OutlinedTextField(value = title, onValueChange = { title = it }, singleLine = true) },
@@ -327,7 +333,7 @@ fun ConversationDrawer(
     }
 
     deleting?.let { conversation ->
-        AlertDialog(
+        LanYanAlertDialog(
             onDismissRequest = { deleting = null },
             title = { Text("删除这段对话？") },
             text = { Text("「${conversation.title}」及其全部消息将被永久删除，相关长期记忆会保留。") },
@@ -423,7 +429,7 @@ private fun ConversationOutlineDialog(
         outlineMode -> buildOutlineContextPrompt(conversation.summary)
         else -> conversation.outlinePrompt
     }
-    AlertDialog(
+    LanYanAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("会话大纲") },
         text = {
@@ -673,8 +679,25 @@ private fun ConversationItemMenu(
     onRename: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    if (!expanded) return
-    val appStyle = LocalAppStyle.current
+    // 展开时从右上角柔和放大淡入；收起时先播完退场动画再移除 Popup 窗口。
+    var popupShown by remember { mutableStateOf(expanded) }
+    val alpha = remember { Animatable(if (expanded) 1f else 0f) }
+    val scale = remember { Animatable(if (expanded) 1f else 0.92f) }
+    LaunchedEffect(expanded) {
+        if (expanded) {
+            popupShown = true
+            launch { alpha.animateTo(1f, tween(160)) }
+            scale.animateTo(
+                1f,
+                spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+            )
+        } else if (popupShown) {
+            launch { alpha.animateTo(0f, tween(120)) }
+            scale.animateTo(0.96f, tween(120))
+            popupShown = false
+        }
+    }
+    if (!popupShown) return
     val belowButton = with(LocalDensity.current) { IntOffset(0, 36.dp.roundToPx()) }
     Popup(
         alignment = Alignment.TopEnd,
@@ -683,11 +706,18 @@ private fun ConversationItemMenu(
         properties = PopupProperties(focusable = true),
     ) {
         Surface(
-            modifier = Modifier.width(164.dp),
-            shape = RoundedCornerShape(appStyle.radiusMedium),
-            color = MaterialTheme.colorScheme.surfaceContainer,
-            tonalElevation = 3.dp,
-            shadowElevation = 6.dp,
+            modifier = Modifier
+                .width(168.dp)
+                .graphicsLayer {
+                    this.alpha = alpha.value
+                    scaleX = scale.value
+                    scaleY = scale.value
+                    transformOrigin = TransformOrigin(1f, 0f)
+                },
+            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            tonalElevation = 0.dp,
+            shadowElevation = 8.dp,
         ) {
             Column(modifier = Modifier.padding(vertical = 6.dp)) {
                 if (showConfigure) {

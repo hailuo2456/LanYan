@@ -247,3 +247,12 @@ class ThemeTest {
         assertEquals(16, MATERIAL_CORNER_RADIUS)
     }
 }
+
+// ---- 字体与圆角回归检查（追加在类外不方便测 private，这里独立测试类） ----
+class AppTypographyAndShapeTest {
+    @Test
+    fun `global typography uses bundled font family`() {
+        org.junit.Assert.assertEquals(LanYanFontFamily, AppTypography.bodyLarge.fontFamily)
+        org.junit.Assert.assertEquals(LanYanFontFamily, AppTypography.titleLarge.fontFamily)
+    }
+}

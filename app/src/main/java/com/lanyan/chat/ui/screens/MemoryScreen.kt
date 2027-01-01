@@ -18,7 +18,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material3.AlertDialog
+import com.lanyan.chat.ui.components.LanYanAlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -33,7 +33,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
+import com.lanyan.chat.ui.components.LanYanSnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
@@ -100,7 +100,7 @@ fun MemoryScreen(
                 },
             )
         },
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = { LanYanSnackbarHost(snackbarHostState) },
     ) { padding ->
         Box(modifier = Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
             Column(modifier = Modifier.widthIn(max = 860.dp).fillMaxSize().padding(horizontal = 18.dp)) {
@@ -210,7 +210,7 @@ fun MemoryScreen(
         )
     }
     if (confirmClear) {
-        AlertDialog(
+        LanYanAlertDialog(
             onDismissRequest = { confirmClear = false },
             title = { Text("清空全部长期记忆？") },
             text = { Text("这会永久删除 ${state.memories.size} 条用户画像、偏好、项目和事实记忆。会话原文与摘要不受影响，且无法撤销。") },
@@ -219,7 +219,7 @@ fun MemoryScreen(
         )
     }
     clearingSummary?.let { conversation ->
-        AlertDialog(
+        LanYanAlertDialog(
             onDismissRequest = { clearingSummary = null },
             title = { Text("清除会话摘要？") },
             text = { Text("只会删除「${conversation.title}」的压缩摘要，原始消息仍然保留。后续自动整理会重新生成摘要。") },
@@ -275,7 +275,7 @@ private fun MemoryEditorDialog(
     var content by remember(memory?.id) { mutableStateOf(memory?.content.orEmpty()) }
     var category by remember(memory?.id) { mutableStateOf(memory?.category ?: MemoryCategory.FACT) }
     var expanded by remember { mutableStateOf(false) }
-    AlertDialog(
+    LanYanAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (memory == null) "新增长期记忆" else "编辑长期记忆") },
         text = {

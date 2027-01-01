@@ -69,7 +69,7 @@ import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material3.AlertDialog
+import com.lanyan.chat.ui.components.LanYanAlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -84,7 +84,7 @@ import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
+import com.lanyan.chat.ui.components.LanYanSnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -627,7 +627,7 @@ private fun ChatContent(
                 }
             }
         },
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = { LanYanSnackbarHost(snackbarHostState) },
         bottomBar = {
             ChatInput(
                 value = input,
@@ -862,7 +862,7 @@ private fun ChatContent(
     }
 
     if (showModelPicker) {
-        AlertDialog(
+        LanYanAlertDialog(
             onDismissRequest = { showModelPicker = false },
             title = { Text("切换模型") },
             text = {
@@ -927,7 +927,7 @@ private fun ChatContent(
     }
 
     if (showModelLocked) {
-        AlertDialog(
+        LanYanAlertDialog(
             onDismissRequest = { showModelLocked = false },
             title = { Text("更换模型") },
             text = { Text("更换模型请到下一个对话") },
@@ -1079,7 +1079,7 @@ private fun EmptyChat(
             }
         }
         if (showInfo) {
-            AlertDialog(
+            LanYanAlertDialog(
                 onDismissRequest = { showInfo = false },
                 title = { Text("说明") },
                 text = { Text("如无需修改则使用系统提示词和头像") },
@@ -1468,7 +1468,7 @@ private fun TextAttachmentDialog(file: File, onDismiss: () -> Unit) {
         truncated = loaded?.second ?: false
         loading = false
     }
-    AlertDialog(
+    LanYanAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(file.name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
         text = {
@@ -1667,7 +1667,7 @@ private fun GroupCreateDialog(
 ) {
     val candidates = conversations.filter { !it.isGroup }
     var selected by remember { mutableStateOf<List<String>>(emptyList()) }
-    AlertDialog(
+    LanYanAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("创建群组（Beta）") },
         text = {
