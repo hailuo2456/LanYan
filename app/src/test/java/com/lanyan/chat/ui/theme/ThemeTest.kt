@@ -1,6 +1,7 @@
 package com.lanyan.chat.ui.theme
 
 import androidx.compose.ui.graphics.Color
+import com.lanyan.chat.data.model.ColorSourceOption
 import com.lanyan.chat.data.model.ThemeStyle
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -155,35 +156,38 @@ class ThemeTest {
     }
 
     @Test
-    fun `dynamic color wins over built in presets when supported`() {
+    fun `app palette wins over system dynamic color`() {
         assertEquals(
-            ColorSource.DYNAMIC,
+            ColorSource.APP,
             resolveColorSource(
                 themeStyle = ThemeStyle.LANYAN,
                 hasCustomTheme = false,
-                dynamicEnabled = true,
+                effective = ColorSourceOption.APP,
+                hasAccent = true,
                 dynamicSupported = true,
             ),
         )
         assertEquals(
             ColorSource.DYNAMIC,
             resolveColorSource(
-                themeStyle = ThemeStyle.DEEPSEEK,
-                hasCustomTheme = true,
-                dynamicEnabled = true,
+                themeStyle = ThemeStyle.LANYAN,
+                hasCustomTheme = false,
+                effective = ColorSourceOption.SYSTEM,
+                hasAccent = false,
                 dynamicSupported = true,
             ),
         )
     }
 
     @Test
-    fun `dynamic color falls back to presets when off or unsupported`() {
+    fun `app palette without accent falls back to system or preset`() {
         assertEquals(
-            ColorSource.PRESET,
+            ColorSource.DYNAMIC,
             resolveColorSource(
                 themeStyle = ThemeStyle.LANYAN,
                 hasCustomTheme = false,
-                dynamicEnabled = false,
+                effective = ColorSourceOption.APP,
+                hasAccent = false,
                 dynamicSupported = true,
             ),
         )
@@ -192,7 +196,8 @@ class ThemeTest {
             resolveColorSource(
                 themeStyle = ThemeStyle.LANYAN,
                 hasCustomTheme = false,
-                dynamicEnabled = true,
+                effective = ColorSourceOption.APP,
+                hasAccent = false,
                 dynamicSupported = false,
             ),
         )
@@ -205,16 +210,33 @@ class ThemeTest {
             resolveColorSource(
                 themeStyle = ThemeStyle.CUSTOM,
                 hasCustomTheme = true,
-                dynamicEnabled = true,
+                effective = ColorSourceOption.APP,
+                hasAccent = true,
                 dynamicSupported = true,
             ),
         )
+        // 自定义主题的 JSON 解析失败时没有配色可用，退回应用内取色
         assertEquals(
-            ColorSource.PRESET,
+            ColorSource.APP,
             resolveColorSource(
                 themeStyle = ThemeStyle.CUSTOM,
                 hasCustomTheme = false,
-                dynamicEnabled = true,
+                effective = ColorSourceOption.APP,
+                hasAccent = true,
+                dynamicSupported = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `fixed source keeps built in colors`() {
+        assertEquals(
+            ColorSource.PRESET,
+            resolveColorSource(
+                themeStyle = ThemeStyle.LANYAN,
+                hasCustomTheme = false,
+                effective = ColorSourceOption.FIXED,
+                hasAccent = true,
                 dynamicSupported = true,
             ),
         )

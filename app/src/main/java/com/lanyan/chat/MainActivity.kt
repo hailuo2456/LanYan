@@ -56,7 +56,10 @@ class MainActivity : ComponentActivity() {
                 themeMode = state.settings.themeMode,
                 themeStyle = state.settings.themeStyle,
                 customThemeJson = state.settings.customThemeJson,
-                dynamicColor = state.settings.dynamicColor,
+                colorSource = state.settings.colorSource,
+                chatBackgroundAccent = state.chatBackgroundAccent,
+                wallpaperAccent = state.wallpaperAccent,
+                systemAccent = state.systemAccent,
             ) {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     NavHost(
@@ -111,7 +114,8 @@ class MainActivity : ComponentActivity() {
                                         onThemeChange = mainViewModel::setThemeMode,
                                         onThemeStyleChange = mainViewModel::setThemeStyle,
                                         onCustomThemeChange = mainViewModel::setCustomThemeJson,
-                                        onDynamicColorChange = mainViewModel::setDynamicColor,
+                                        onColorSourceChange = mainViewModel::setColorSource,
+                                        onRefreshAccents = mainViewModel::refreshAccents,
                                         onOpenMemories = { navController.navigate("memories") },
                                         onGroupModeChange = mainViewModel::setGroupMode,
                                         onExportConversation = mainViewModel::exportConversation,

@@ -23,11 +23,13 @@ data class ApiSettings(
     /** 自定义主题的 JSON（格式见设置页与使用手册）。 */
     val customThemeJson: String = "",
     /**
-     * 是否使用 Material You 动态取色：全局配色跟随系统壁纸（Android 12+ 生效）。
+     * 配色来源。
      *
-     * 自定义主题里用户自己写死了配色，选自定义主题时这项不生效。
+     * [ColorSourceOption.AUTO] 会优先用聊天背景图取色；没有背景图时，
+     * 如果系统取色确实在跟壁纸走就用系统的，否则由应用自己读壁纸。
+     * 自定义主题里写死的配色始终优先，这项不生效。
      */
-    val dynamicColor: Boolean = true,
+    val colorSource: ColorSourceOption = ColorSourceOption.AUTO,
     val profiles: List<ModelProfile> = emptyList(),
     val activeProfileId: String? = null,
     /**
@@ -172,6 +174,22 @@ enum class ThemeStyle(val label: String) {
     LANYAN("澜言"),
     DEEPSEEK("DeepSeek"),
     CUSTOM("自定义"),
+}
+
+/**
+ * 配色来源。
+ *
+ * - [AUTO]：有聊天背景图就跟着它走；没有就看系统取色是否真的在跟壁纸走，
+ *   跟得上就用系统的，跟不上就由应用自己读壁纸。
+ * - [SYSTEM]：系统 Material You 取色（Android 12+）。
+ * - [APP]：应用自己从图片取色（聊天背景图优先，没有就用系统壁纸）。
+ * - [FIXED]：不用动态取色，保持内置配色。
+ */
+enum class ColorSourceOption(val label: String) {
+    AUTO("自动"),
+    SYSTEM("系统取色"),
+    APP("应用内取色"),
+    FIXED("固定配色"),
 }
 
 enum class MessageRole(val wireValue: String) {

@@ -2,6 +2,7 @@ package com.lanyan.chat.ui
 
 import android.graphics.Bitmap
 import android.net.Uri
+import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -13,6 +14,7 @@ import com.lanyan.chat.data.local.MessageEntity
 import com.lanyan.chat.data.local.MessageTextPacker
 import com.lanyan.chat.data.model.ApiSettings
 import com.lanyan.chat.data.model.AvatarSettings
+import com.lanyan.chat.data.model.ColorSourceOption
 import com.lanyan.chat.data.model.DeliveryStatus
 import com.lanyan.chat.data.model.MemoryCategory
 import com.lanyan.chat.data.model.MessageRole
@@ -28,6 +30,9 @@ import com.lanyan.chat.data.update.UpdateChecker
 import com.lanyan.chat.domain.SuggestionEngine
 import com.lanyan.chat.domain.SummaryGenerationProgress
 import com.lanyan.chat.domain.AttachmentReader
+import com.lanyan.chat.ui.theme.accentFromFile
+import com.lanyan.chat.ui.theme.systemAccentColor
+import com.lanyan.chat.ui.theme.wallpaperAccent as readWallpaperAccent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -66,6 +71,12 @@ data class MainUiState(
     val testingConnection: Boolean = false,
     val settings: ApiSettings = ApiSettings(),
     val avatars: AvatarSettings = AvatarSettings(),
+    /** 聊天背景图取到的主色；应用内取色用。 */
+    val chatBackgroundAccent: Color? = null,
+    /** 系统壁纸取到的主色。 */
+    val wallpaperAccent: Color? = null,
+    /** 系统 Material You 强调色（Android 12+）。 */
+    val systemAccent: Color? = null,
     val memories: List<MemoryEntity> = emptyList(),
     val suggestions: List<String> = emptyList(),
     val suggestionsLoading: Boolean = false,
@@ -123,6 +134,10 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
     /** 自动标题/摘要/记忆提取任务按会话隔离：切换会话或快速连发不能取消别的会话。 */
     private val maintenanceJobs = java.util.concurrent.ConcurrentHashMap<String, Job>()
     private var summaryGenerationJob: Job? = null
+    /** 已经取过色的聊天背景图路径；变了才需要重新取色。 */
+    private var loadedBackgroundPath: String? = null
+    private var initialAccentsLoaded = false
+    private var accentJob: Job? = null
     /** 自动大纲生成任务，按会话隔离；不会被下一条消息取消，长对话才有机会真正跑完。 */
     private val outlineJobs = java.util.concurrent.ConcurrentHashMap<String, Job>()
     /** 导入后的历史整理任务：先打开对话、整理在后台跑，发消息时要等它跑完。 */
@@ -220,7 +235,15 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
             }
         }
         viewModelScope.launch {
-            container.settingsStore.avatars.collect { avatars -> _uiState.update { it.copy(avatars = avatars) } }
+            container.settingsStore.avatars.collect { avatars ->
+                _uiState.update { it.copy(avatars = avatars) }
+                // 首次启动或背景图换了就重新取一次主色（没设背景图时也要读系统壁纸和系统强调色）
+                if (!initialAccentsLoaded || avatars.chatBackground != loadedBackgroundPath) {
+                    initialAccentsLoaded = true
+                    loadedBackgroundPath = avatars.chatBackground
+                    refreshAccents()
+                }
+            }
         }
         viewModelScope.launch {
             container.memoryRepository.memories.collect { memories -> _uiState.update { it.copy(memories = memories) } }
@@ -1494,9 +1517,37 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch { container.settingsStore.setCustomThemeJson(json) }
     }
 
-    /** 开关 Material You 动态取色（全局配色跟随系统壁纸）。 */
-    fun setDynamicColor(enabled: Boolean) {
-        viewModelScope.launch { container.settingsStore.setDynamicColor(enabled) }
+    /** 切换配色来源：自动 / 系统取色 / 应用内取色 / 固定配色。 */
+    fun setColorSource(source: ColorSourceOption) {
+        viewModelScope.launch { container.settingsStore.setColorSource(source) }
+    }
+
+    /**
+     * 重新读一次取色信息。
+     *
+     * 聊天背景图、系统壁纸、系统强调色都要解码/读 IO，放后台线程；
+     * 结果写进状态，主题层直接取，不用自己再去碰图片。
+     */
+    fun refreshAccents() {
+        accentJob?.cancel()
+        accentJob = viewModelScope.launch {
+            val context = container.appContext
+            val path = _uiState.value.avatars.chatBackground
+            val chatAccent = if (path != null) {
+                withContext(Dispatchers.IO) { accentFromFile(path) }
+            } else {
+                null
+            }
+            val wallpaper = withContext(Dispatchers.IO) { readWallpaperAccent(context) }
+            val system = withContext(Dispatchers.IO) { systemAccentColor(context) }
+            _uiState.update {
+                it.copy(
+                    chatBackgroundAccent = chatAccent,
+                    wallpaperAccent = wallpaper,
+                    systemAccent = system,
+                )
+            }
+        }
     }
 
     fun clearSummary(conversationId: String) {

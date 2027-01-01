@@ -1,6 +1,7 @@
 package com.lanyan.chat.data.local
 
 import android.content.Context
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -12,6 +13,7 @@ import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.lanyan.chat.data.model.ApiSettings
 import com.lanyan.chat.data.model.AvatarSettings
+import com.lanyan.chat.data.model.ColorSourceOption
 import com.lanyan.chat.data.model.ModelProfile
 import com.lanyan.chat.data.model.ReasoningEffort
 import com.lanyan.chat.data.model.ReasoningStyle
@@ -106,7 +108,7 @@ class SettingsStore(private val context: Context) {
                 ThemeStyle.entries.firstOrNull { it.name == stored }
             } ?: ThemeStyle.LANYAN,
             customThemeJson = values[Keys.CUSTOM_THEME] ?: "",
-            dynamicColor = values[Keys.DYNAMIC_COLOR] ?: ApiSettings().dynamicColor,
+            colorSource = readColorSource(values),
             profiles = profiles,
             activeProfileId = values[Keys.ACTIVE_PROFILE],
             groupModeEnabled = values[Keys.GROUP_MODE] ?: false,
@@ -167,7 +169,7 @@ class SettingsStore(private val context: Context) {
             values[Keys.THEME_MODE] = settings.themeMode.name
             values[Keys.THEME_STYLE] = settings.themeStyle.name
             values[Keys.CUSTOM_THEME] = settings.customThemeJson
-            values[Keys.DYNAMIC_COLOR] = settings.dynamicColor
+            values[Keys.COLOR_SOURCE] = settings.colorSource.name
             values[Keys.GROUP_MODE] = settings.groupModeEnabled
             values[Keys.SUGGESTIONS_ENABLED] = settings.suggestionsEnabled
             values[Keys.MODEL_PROFILES] = settingsJson.encodeToString(
@@ -214,8 +216,28 @@ class SettingsStore(private val context: Context) {
         context.settingsDataStore.edit { it[Keys.CUSTOM_THEME] = json }
     }
 
-    suspend fun setDynamicColor(enabled: Boolean) {
-        context.settingsDataStore.edit { it[Keys.DYNAMIC_COLOR] = enabled }
+    suspend fun setColorSource(source: ColorSourceOption) {
+        context.settingsDataStore.edit { it[Keys.COLOR_SOURCE] = source.name }
+    }
+
+    /**
+     * 读配色来源。
+     *
+     * 1.23.0 用的是「动态取色」开关，1.23.1 换成来源选择器：
+     * 老配置里把开关关掉的，迁移成「固定配色」，尊重用户当时的选择；
+     * 开着的老配置迁移成「自动」。
+     */
+    private fun readColorSource(values: Preferences): ColorSourceOption {
+        val stored = values[Keys.COLOR_SOURCE]?.let { name ->
+            ColorSourceOption.entries.firstOrNull { it.name == name }
+        }
+        if (stored != null) return stored
+        val legacy = values[Keys.DYNAMIC_COLOR]
+        return when (legacy) {
+            null -> ColorSourceOption.AUTO
+            false -> ColorSourceOption.FIXED
+            else -> ColorSourceOption.AUTO
+        }
     }
 
     private fun profileKey(id: String) = "api_key_$id"
@@ -298,7 +320,9 @@ class SettingsStore(private val context: Context) {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val THEME_STYLE = stringPreferencesKey("theme_style")
         val CUSTOM_THEME = stringPreferencesKey("custom_theme")
+        /** 1.23.0 的「动态取色」开关，只用于迁移到 1.23.1 的配色来源选择器。 */
         val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
+        val COLOR_SOURCE = stringPreferencesKey("color_source")
         val USER_AVATAR = stringPreferencesKey("user_avatar")
         val AI_AVATAR = stringPreferencesKey("ai_avatar")
         val CHAT_BACKGROUND = stringPreferencesKey("chat_background")

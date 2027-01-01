@@ -14,8 +14,8 @@ android {
         applicationId = "com.lanyan.chat"
         minSdk = 26
         targetSdk = 35
-        versionCode = 58
-        versionName = "1.23.0"
+        versionCode = 59
+        versionName = "1.23.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
     }
@@ -39,7 +39,9 @@ android {
 
     buildFeatures {
         compose = true
-        buildConfig = false
+        // 版本号要在「关于」页、更新检查、聊天导出里共用同一份，
+        // 靠 BuildConfig.VERSION_NAME 避免各写各的、写出三个版本号。
+        buildConfig = true
     }
 
     packaging {

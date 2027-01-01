@@ -35,7 +35,8 @@ class LanYanApplication : Application() {
 }
 
 class AppContainer(context: android.content.Context) {
-    private val appContext = context.applicationContext
+    /** 应用级 Context：取壁纸、读系统配色这些需要 Context 的活儿用它。 */
+    val appContext: android.content.Context = context.applicationContext
     private val database = Room.databaseBuilder(
         context,
         LanYanDatabase::class.java,
@@ -75,10 +76,10 @@ class AppContainer(context: android.content.Context) {
     )
     val memoryConsolidator = MemoryConsolidator(memoryRepository, chatRepository, modelGateway, outlineTranscriptStore, AttachmentReader())
     val suggestionEngine = SuggestionEngine(modelGateway)
-    val chatExportService = ChatExportService(appContext, database, "1.22.2")
+    val chatExportService = ChatExportService(appContext, database, BuildConfig.VERSION_NAME)
     val chatImportService = ChatImportService(appContext, database)
     val deepseekShareClient = DeepseekShareClient(appContext, database)
-    val updateChecker = UpdateChecker(currentVersionName = "1.22.2")
+    val updateChecker = UpdateChecker(currentVersionName = BuildConfig.VERSION_NAME)
     val apkDownloader = com.lanyan.chat.data.update.ApkDownloader(appContext)
     val apkInstaller = com.lanyan.chat.data.update.ApkInstaller(appContext)
 }

@@ -9,7 +9,7 @@
 ![Platform](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.0.21-7F52FF?logo=kotlin&logoColor=white)
 ![Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white)
-![Version](https://img.shields.io/badge/version-1.23.0-blue)
+![Version](https://img.shields.io/badge/version-1.23.1-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
 ---
@@ -53,7 +53,7 @@
 - **其它**：附件阅读单文件 3MB 上限防 OOM；上传超时提到 120 秒
 - **自动整理**：DeepSeek 分享导入、聊天归档导入后自动整理；修改消息时旧摘要/大纲保留到新内容生成成功
 - **主题风格**：内置澜言与 DeepSeek 风格，默认使用官方 demo 配色与布局；支持自定义配色、圆角、侧边栏与设置页风格（功能在所有主题下保持一致）
-- **Material You 动态取色**：全局窗口配色跟随系统壁纸（Android 12+），圆角走 Material 3 的圆润造型；Android 11 及以下自动回退到内置配色，设置 → 外观 可随时开关；自定义主题里写死的配色不受影响
+- **配色来源与动态取色**：设置 → 外观 可选「自动 / 系统取色 / 应用内取色 / 固定配色」；应用内取色直接从聊天背景图（没有则读系统壁纸）提取代表色并用 OKLab 生成整套 Material 色调，专治部分 ROM 系统壁纸取色不生效的问题；系统取色走 Material You（Android 12+），圆角统一 Material 3 圆润造型；自定义主题里写死的配色不受影响，老版开关配置自动迁移
 - **品牌 logo**：侧边栏顶部的「澜言」文字换成去蓝底的澜言标记（圆环 + 水波，与桌面图标同形），深浅主题都清晰
 - **思考强度**：可为支持推理的模型设置默认 / 低 / 中 / 高，自动适配各家不同的参数格式
 - **顶栏思考强度**：模型框旁边直接改档位，对话开始之后也能随时调，改完下一轮就生效，只影响这一条对话（同模型的其他对话不受影响）；模型不接收思考参数时控件置灰并说明原因
@@ -82,9 +82,9 @@
 
 ## 🚀 下载与安装
 
-[![Download APK](https://img.shields.io/badge/下载-LanYan--1.23.0.apk-2ea44f?logo=android&logoColor=white)](https://github.com/hailuo2456/LanYan/releases/latest)
+[![Download APK](https://img.shields.io/badge/下载-LanYan--1.23.1.apk-2ea44f?logo=android&logoColor=white)](https://github.com/hailuo2456/LanYan/releases/latest)
 
-点击上方按钮前往 [Releases](https://github.com/hailuo2456/LanYan/releases) 下载最新的 `LanYan-1.23.0.apk`，源码压缩包也在同一页面提供。
+点击上方按钮前往 [Releases](https://github.com/hailuo2456/LanYan/releases) 下载最新的 `LanYan-1.23.1.apk`，源码压缩包也在同一页面提供。
 
 > 想体验旧版？见 [历史版本归档（1.0.0 – 1.4.0）](https://github.com/hailuo2456/LanYan/releases/tag/legacy-builds)（已废弃的液态玻璃 Beta 未收录）。
 

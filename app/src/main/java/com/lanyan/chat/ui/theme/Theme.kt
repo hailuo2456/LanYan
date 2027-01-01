@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.lanyan.chat.data.model.ColorSourceOption
 import com.lanyan.chat.data.model.ThemeMode
 import com.lanyan.chat.data.model.ThemeStyle
 import kotlinx.serialization.Serializable
@@ -445,27 +446,31 @@ fun customThemeTemplate(): String = """
 /**
  * 配色来源：决定全局窗口用哪套颜色。
  *
- * - [DYNAMIC]：Material You 动态取色，配色跟随系统壁纸（Android 12+）。
+ * - [APP]：应用自己从图片（聊天背景图 / 系统壁纸）取色生成的 Material 配色。
+ * - [DYNAMIC]：系统 Material You 动态取色（Android 12+）。
  * - [PRESET]：内置预设（澜言默认 / DeepSeek 风格）。
  * - [CUSTOM]：用户自定义主题 JSON 里显式写下的配色。
  */
-internal enum class ColorSource { DYNAMIC, PRESET, CUSTOM }
+internal enum class ColorSource { APP, DYNAMIC, PRESET, CUSTOM }
 
 /**
  * 决定配色来源。
  *
- * 优先级：用户自定义配色 > 动态取色 > 内置预设。
+ * 优先级：用户自定义配色 > 应用内取色 > 系统动态取色 > 内置预设。
  * 自定义主题里每一个色槽都是用户自己写的，动态取色不该把它覆盖掉；
- * 动态取色只在开关打开且系统支持（Android 12+）时才参与。
+ * 应用内取色拿不到主色时，退回系统动态取色，系统也不支持（Android 11 及以下）时退回内置配色。
  */
 internal fun resolveColorSource(
     themeStyle: ThemeStyle,
     hasCustomTheme: Boolean,
-    dynamicEnabled: Boolean,
+    effective: ColorSourceOption,
+    hasAccent: Boolean,
     dynamicSupported: Boolean,
 ): ColorSource = when {
-    themeStyle == ThemeStyle.CUSTOM -> if (hasCustomTheme) ColorSource.CUSTOM else ColorSource.PRESET
-    dynamicEnabled && dynamicSupported -> ColorSource.DYNAMIC
+    themeStyle == ThemeStyle.CUSTOM && hasCustomTheme -> ColorSource.CUSTOM
+    effective == ColorSourceOption.FIXED -> ColorSource.PRESET
+    effective == ColorSourceOption.APP && hasAccent -> ColorSource.APP
+    dynamicSupported -> ColorSource.DYNAMIC
     else -> ColorSource.PRESET
 }
 
@@ -481,8 +486,14 @@ fun LanYanTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
     themeStyle: ThemeStyle = ThemeStyle.LANYAN,
     customThemeJson: String = "",
-    /** 是否使用 Material You 动态取色（跟随系统壁纸配色，Android 12+ 生效）。 */
-    dynamicColor: Boolean = true,
+    /** 配色来源：自动 / 系统取色 / 应用内取色 / 固定配色。 */
+    colorSource: ColorSourceOption = ColorSourceOption.AUTO,
+    /** 聊天背景图取到的主色。 */
+    chatBackgroundAccent: Color? = null,
+    /** 系统壁纸取到的主色。 */
+    wallpaperAccent: Color? = null,
+    /** 系统 Material You 强调色（Android 12+）。 */
+    systemAccent: Color? = null,
     content: @Composable () -> Unit,
 ) {
     val darkTheme = when (themeMode) {
@@ -495,10 +506,23 @@ fun LanYanTheme(
         ThemeStyle.DEEPSEEK -> if (darkTheme) DeepSeekDark else DeepSeekLight
         ThemeStyle.CUSTOM -> parseCustomTheme(customThemeJson)
     }
+    val effective = resolveEffectiveSource(
+        requested = colorSource,
+        chatBackgroundAccent = chatBackgroundAccent,
+        wallpaperAccent = wallpaperAccent,
+        systemAccent = systemAccent,
+    )
+    // 应用内取色：优先用聊天背景图，其次用系统壁纸。
+    val accent = if (effective == ColorSourceOption.APP) {
+        chatBackgroundAccent ?: wallpaperAccent
+    } else {
+        null
+    }
     val source = resolveColorSource(
         themeStyle = themeStyle,
         hasCustomTheme = config != null,
-        dynamicEnabled = dynamicColor,
+        effective = effective,
+        hasAccent = accent != null,
         dynamicSupported = dynamicColorSupported,
     )
     // 动态取色只在 Android 12+ 可用；低版本自动回退到内置配色。
@@ -506,16 +530,22 @@ fun LanYanTheme(
         val context = LocalContext.current
         if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
     } else null
-    val colorScheme = dynamicScheme
-        ?: config?.let { schemeFrom(it) }
+    val presetScheme = config?.let { schemeFrom(it) }
         ?: if (darkTheme) DarkColors else LightColors
+    val colorScheme = when (source) {
+        ColorSource.CUSTOM -> schemeFrom(config!!)
+        ColorSource.APP -> accentScheme(accent!!, darkTheme)
+        ColorSource.DYNAMIC -> dynamicScheme ?: presetScheme
+        ColorSource.PRESET -> presetScheme
+    }
     // 动态取色时统一走 Material You 的圆润造型；自定义主题保留用户自己写的圆角。
-    val appStyle = if (source == ColorSource.DYNAMIC) {
+    val materialStyle = source == ColorSource.APP || source == ColorSource.DYNAMIC
+    val appStyle = if (materialStyle) {
         (config?.toAppStyle() ?: AppStyle()).copy(cornerRadius = MATERIAL_CORNER_RADIUS)
     } else {
         config?.toAppStyle() ?: AppStyle()
     }
-    val shapes = if (source == ColorSource.DYNAMIC) {
+    val shapes = if (materialStyle) {
         Shapes(
             extraSmall = RoundedCornerShape(4.dp),
             small = RoundedCornerShape(8.dp),

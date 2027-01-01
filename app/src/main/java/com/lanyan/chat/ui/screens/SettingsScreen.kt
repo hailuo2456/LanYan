@@ -87,12 +87,14 @@ import com.lanyan.chat.data.model.ModelProfile
 import com.lanyan.chat.data.model.ReasoningEffort
 import com.lanyan.chat.data.model.ReasoningParams
 import com.lanyan.chat.data.model.ReasoningStyle
+import com.lanyan.chat.BuildConfig
+import com.lanyan.chat.data.model.ColorSourceOption
 import com.lanyan.chat.data.model.ThemeMode
 import com.lanyan.chat.data.model.ThemeStyle
 import com.lanyan.chat.ui.theme.LocalAppStyle
 import com.lanyan.chat.ui.theme.SettingsStyle
+import com.lanyan.chat.ui.theme.accentSourceDescription
 import com.lanyan.chat.ui.theme.customThemeTemplate
-import com.lanyan.chat.ui.theme.dynamicColorSupported
 import com.lanyan.chat.ui.theme.parseCustomTheme
 import com.lanyan.chat.ui.MainUiState
 import com.lanyan.chat.ui.components.AvatarCropDialog
@@ -114,7 +116,8 @@ fun SettingsScreen(
     onThemeChange: (ThemeMode) -> Unit,
     onThemeStyleChange: (ThemeStyle) -> Unit,
     onCustomThemeChange: (String) -> Unit,
-    onDynamicColorChange: (Boolean) -> Unit,
+    onColorSourceChange: (ColorSourceOption) -> Unit,
+    onRefreshAccents: () -> Unit,
     onOpenMemories: () -> Unit,
     onGroupModeChange: (Boolean) -> Unit,
     onExportConversation: (String) -> Unit,
@@ -129,7 +132,6 @@ fun SettingsScreen(
 ) {
     val appStyle = LocalAppStyle.current
     val context = LocalContext.current
-    val dynamicSupported = dynamicColorSupported
     val loadedSettings = state.settings
     var form by remember {
         mutableStateOf(
@@ -291,29 +293,56 @@ fun SettingsScreen(
                         ) { Text("编辑自定义主题") }
                     }
                     Spacer(Modifier.height(14.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("动态取色（Material You）", fontWeight = FontWeight.Medium)
-                            Text(
-                                when {
-                                    !dynamicSupported -> "需要 Android 12 及以上版本才能跟随壁纸取色"
-                                    form.themeStyle == ThemeStyle.CUSTOM -> "当前是自定义主题，动态取色不生效"
-                                    else -> "全局配色跟随系统壁纸与系统主题"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                    Text(
+                        "配色来源",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    // 四个选项分两排显示，窄屏下不会被挤出屏幕
+                    ColorSourceOption.entries.chunked(2).forEach { rowOptions ->
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            rowOptions.forEach { option ->
+                                FilterChip(
+                                    selected = form.colorSource == option,
+                                    onClick = {
+                                        form = form.copy(colorSource = option)
+                                        onColorSourceChange(option)
+                                    },
+                                    label = { Text(option.label) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
                         }
-                        Spacer(Modifier.width(12.dp))
-                        Switch(
-                            checked = form.dynamicColor && dynamicSupported,
-                            enabled = dynamicSupported,
-                            onCheckedChange = { enabled ->
-                                form = form.copy(dynamicColor = enabled)
-                                onDynamicColorChange(enabled)
-                            },
-                        )
+                        Spacer(Modifier.height(6.dp))
                     }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        accentSourceDescription(
+                            form.colorSource,
+                            state.chatBackgroundAccent,
+                            state.wallpaperAccent,
+                            state.systemAccent,
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        "当前配色",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    PalettePreviewRow()
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedButton(
+                        onClick = onRefreshAccents,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("重新取色") }
                     Spacer(Modifier.height(14.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         val backgroundPath = state.avatars.chatBackground
@@ -627,7 +656,7 @@ fun SettingsScreen(
 
                 SettingsSection(
                     title = "关于",
-                    description = "当前版本 v1.22.2 · 开源地址 github.com/hailuo2456/LanYan",
+                    description = "当前版本 v${BuildConfig.VERSION_NAME} · 开源地址 github.com/hailuo2456/LanYan",
                 ) {
                     OutlinedButton(
                         onClick = onCheckUpdate,
@@ -1156,5 +1185,46 @@ private fun ReasoningEffortRow(
             style = MaterialTheme.typography.bodySmall,
             color = if (willSend) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+}
+
+/**
+ * 当前配色的色板预览。
+ *
+ * 直接读 MaterialTheme 里正在用的色槽，所以显示的就是屏幕上真实生效的颜色，
+ * 换配色来源时能一眼看出变化。
+ */
+@Composable
+private fun PalettePreviewRow() {
+    val appStyle = LocalAppStyle.current
+    val scheme = MaterialTheme.colorScheme
+    val swatches = listOf(
+        "主色" to scheme.primary,
+        "主色容器" to scheme.primaryContainer,
+        "辅色" to scheme.tertiary,
+        "表面" to scheme.surfaceContainer,
+        "描边" to scheme.outline,
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        swatches.forEach { (label, color) ->
+            Column(
+                modifier = Modifier.weight(1f),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(34.dp)
+                        .clip(RoundedCornerShape(appStyle.radiusSmall))
+                        .background(color),
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
     }
 }
