@@ -246,6 +246,9 @@ class FakeModelGateway(private var reply: String = "模拟摘要") : ModelGatewa
     /** 前 N 次 streamChat 返回空正文（模拟思考内容把输出额度用完）。 */
     var blankResponsesRemaining: Int = 0
 
+    /** 模拟模型一直不返回（连接挂着不吐字），用于测试超时降级。 */
+    var hangForever: Boolean = false
+
     /** 记录每次 streamChat 请求的 maxTokens，用于验证空正文时自动加倍。 */
     val requestMaxTokens = mutableListOf<Int>()
 
@@ -283,6 +286,10 @@ class FakeModelGateway(private var reply: String = "模拟摘要") : ModelGatewa
         if (blankResponsesRemaining > 0) {
             blankResponsesRemaining--
             return ""
+        }
+        if (hangForever) {
+            // 服务端一直不吐字：真实场景下这类请求会一直挂着，必须靠超时兜底。
+            kotlinx.coroutines.delay(Long.MAX_VALUE)
         }
         reasoning?.let { onReasoning(it) }
         if (truncated) onTruncatedNotice()

@@ -456,4 +456,28 @@ class OutlineGenerationTest {
             conversationDao.get("c1")!!.summarizedMessageCount,
         )
     }
+
+    /**
+     * 回归测试：合并阶段模型不返回时，不能一直卡在「正在合并…」。
+     *
+     * 合并是整理流程的最后一步：模型挂住时要退回「按要点拼接」。
+     * 宁可拿一份没合并的大纲（各段要点依次排开，本来就完全可用），
+     * 也不能让界面永远停在同一个阶段。
+     */
+    @Test
+    fun `merge falls back to joined parts when the model never returns`() = runTest {
+        gateway.hangForever = true
+
+        val merged = consolidator.mergeTexts(
+            settings = ApiSettings(),
+            parts = listOf("要点一", "要点二"),
+            systemPrompt = "合并要点",
+            maxTokens = 512,
+            overflowNote = "",
+            timeoutMs = 1_000,
+        )
+
+        assertTrue("超时应退回拼接结果，不能是空", merged.contains("要点一"))
+        assertTrue("超时应退回拼接结果，不能丢掉任何一段", merged.contains("要点二"))
+    }
 }

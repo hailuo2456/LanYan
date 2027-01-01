@@ -141,11 +141,20 @@ import com.lanyan.chat.ui.components.ModelBrandBadge
 import com.lanyan.chat.ui.components.ReasoningEffortChip
 import com.lanyan.chat.ui.components.splitForDisplay
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
 private const val MAX_ATTACHMENTS = 3
+
+/** 把毫秒数写成「x 分 y 秒」：整理耗时显示出来，才看得出它是在跑还是卡住了。 */
+private fun formatElapsed(millis: Long): String {
+    val totalSeconds = (millis / 1000).coerceAtLeast(0)
+    val minutes = totalSeconds / 60
+    val seconds = totalSeconds % 60
+    return if (minutes > 0) "$minutes 分 $seconds 秒" else "$seconds 秒"
+}
 
 @Composable
 fun ChatScreen(
@@ -745,8 +754,17 @@ private fun ChatContent(
                     }
                 }
             }
-            // 导入后的后台历史整理：显示真实进度，可以随时跳过。
+            // 导入后的后台历史整理：显示真实进度与已用时长，可以随时跳过。
             state.organizing?.takeIf { it.conversationId == state.currentConversationId }?.let { organizing ->
+                var now by remember(organizing.conversationId, organizing.startedAt) {
+                    mutableLongStateOf(System.currentTimeMillis())
+                }
+                LaunchedEffect(organizing.conversationId) {
+                    while (true) {
+                        delay(1000)
+                        now = System.currentTimeMillis()
+                    }
+                }
                 Column(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
@@ -757,10 +775,13 @@ private fun ChatContent(
                     Spacer(Modifier.height(4.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = if (organizing.total > 0) {
-                                "${organizing.stage} ${organizing.completed}/${organizing.total}"
-                            } else {
-                                organizing.stage
+                            text = buildString {
+                                append(organizing.stage)
+                                if (organizing.total > 0) {
+                                    append(" ${organizing.completed}/${organizing.total}")
+                                }
+                                append(" · 已用 ")
+                                append(formatElapsed(now - organizing.startedAt))
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -768,6 +789,11 @@ private fun ChatContent(
                         )
                         TextButton(onClick = onCancelOrganizing) { Text("跳过") }
                     }
+                    Text(
+                        "整理没完成时发消息会先等一会儿；也可以点「跳过」直接用最近的记录。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
             AnimatedVisibility(

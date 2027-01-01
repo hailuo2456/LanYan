@@ -33,6 +33,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -46,6 +47,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class MainUiState(
     val conversations: List<ConversationEntity> = emptyList(),
@@ -108,6 +110,8 @@ data class OrganizingUiState(
     val stage: String,
     val completed: Int = 0,
     val total: Int = 0,
+    /** 开始时间：界面用它显示「已经用了多久」，免得看着像卡死。 */
+    val startedAt: Long = System.currentTimeMillis(),
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -249,9 +253,15 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         }
         _uiState.update { it.copy(sending = true, notice = null) }
         generationJob = viewModelScope.launch {
-            // 导入后的历史整理还没跑完：先等它，否则这一轮模型只看得见最后 12 条原文。
+            // 导入后的历史整理还没跑完：先给它一点时间跑完，否则这一轮模型只看得见最后 12 条原文。
+            // 但不能无限等：整理卡住时用户还要能说话，所以最多等 ORGANIZE_WAIT_MS。
             currentConversationId.value?.let { id ->
-                organizingJobs[id]?.let { job -> runCatching { job.join() } }
+                organizingJobs[id]?.let { job ->
+                    val finished = withTimeoutOrNull(ORGANIZE_WAIT_MS) { job.join() } != null
+                    if (!finished) {
+                        showNotice("历史还在整理，这次先按最近的记录回答")
+                    }
+                }
             }
             var pending: MessageEntity? = null
             val partial = StringBuilder()
@@ -959,21 +969,35 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
                         }
                     }
                 }
-                runCatching {
+                // 超时按失败处理（继续走下一步），用户主动跳过则原样抛出去终止整个任务。
+                try {
                     container.memoryConsolidator.summarizeIfNeeded(
                         conversationId = conversationId,
                         settings = settings,
                         onProgress = onProgress,
                     )
+                } catch (timeout: TimeoutCancellationException) {
+                    // 摘要超时：继续做大纲
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    // 摘要失败不影响大纲
                 }
-                runCatching {
+                val organized = try {
                     container.memoryConsolidator.generateOutlineIfNeeded(
                         conversationId = conversationId,
                         settings = settings,
                         onProgress = onProgress,
                     )
+                } catch (timeout: TimeoutCancellationException) {
+                    // 大纲超时：已经生成的部分由 consolidate 内部落库
+                    false
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    false
                 }
-            } finally {
+                if (organized) showNotice("历史整理完成")            } finally {
                 _uiState.update { state ->
                     if (state.organizing?.conversationId == conversationId) {
                         state.copy(organizing = null)
@@ -1708,6 +1732,14 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
 
         /** 启动后延迟多久才做存量修复：让首帧先出来，老设备别在启动瞬间抢 IO。 */
         const val STARTUP_REPAIR_DELAY_MS = 1200L
+
+        /**
+         * 导入后发消息时，最多等历史整理多久。
+         *
+         * 等是为了让第一轮就带上整理好的历史（否则只剩最近 12 条原文）；
+         * 但整理本身可能很慢（长对话要分块调模型再合并），不能把用户卡在「发送中」。
+         */
+        const val ORGANIZE_WAIT_MS = 45_000L
 
         /** 群组发言时所有附件正文的总预算（字符）。 */
         const val GROUP_ATTACHMENT_BUDGET = 40_000

@@ -7,14 +7,26 @@ import com.lanyan.chat.data.model.PromptMessage
 import com.lanyan.chat.data.remote.ModelGateway
 import com.lanyan.chat.data.remote.completeResilient
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
 
 /** 分块/合并请求的并发路数：提高长对话整理速度，同时别把服务端打爆。 */
 internal const val MAX_CHUNK_CONCURRENCY = 3
+
+/**
+ * 整轮分块整理的总时限。
+ *
+ * 一次导入的长对话可能有十几块，每块都是一次完整模型调用；
+ * 没有总时限的话，界面会一直停在「正在整理…」而用户什么都做不了。
+ * 超时后已成功的分块照常保留，失败的留到下一轮重试。
+ */
+internal const val CHUNK_STAGE_TIMEOUT_MS = 600_000L
 
 /**
  * 一段待整理的文本，记住它属于本次处理范围里的第几条消息。
@@ -119,43 +131,54 @@ internal suspend fun runChunks(
     maxTokens: Int,
     stage: String,
     onProgress: ((SummaryGenerationProgress) -> Unit)?,
+    /** 整轮分块的总时限；超时保留已完成的部分。 */
+    timeoutMs: Long = CHUNK_STAGE_TIMEOUT_MS,
 ): ChunkOutcome {
     val partials = arrayOfNulls<String>(chunks.size)
     val errors = arrayOfNulls<Exception>(chunks.size)
     val completedCount = AtomicInteger(0)
     onProgress?.invoke(SummaryGenerationProgress(stage, completed = 0, total = chunks.size))
-    coroutineScope {
-        val semaphore = Semaphore(MAX_CHUNK_CONCURRENCY)
-        chunks.forEachIndexed { index, chunk ->
-            launch {
-                semaphore.withPermit {
-                    try {
-                        partials[index] = gateway.completeResilient(
-                            settings = settings,
-                            messages = listOf(
-                                PromptMessage(MessageRole.SYSTEM, systemPrompt),
-                                PromptMessage(
-                                    MessageRole.USER,
-                                    "第 ${index + 1}/${chunks.size} 段对话：\n\n${chunk.text}",
+    val finished = withTimeoutOrNull(timeoutMs) {
+        coroutineScope {
+            val semaphore = Semaphore(MAX_CHUNK_CONCURRENCY)
+            chunks.forEachIndexed { index, chunk ->
+                launch {
+                    semaphore.withPermit {
+                        try {
+                            partials[index] = gateway.completeResilient(
+                                settings = settings,
+                                messages = listOf(
+                                    PromptMessage(MessageRole.SYSTEM, systemPrompt),
+                                    PromptMessage(
+                                        MessageRole.USER,
+                                        "第 ${index + 1}/${chunks.size} 段对话：\n\n${chunk.text}",
+                                    ),
                                 ),
+                                maxTokens = maxTokens,
+                            )
+                        } catch (timeout: TimeoutCancellationException) {
+                            // 单块超时按失败处理：跳过它，其余分块照常继续。
+                            errors[index] = IOException("第 ${index + 1} 段整理超时")
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (error: Exception) {
+                            errors[index] = error
+                        }
+                        onProgress?.invoke(
+                            SummaryGenerationProgress(
+                                stage = "正在整理对话…",
+                                completed = completedCount.incrementAndGet(),
+                                total = chunks.size,
                             ),
-                            maxTokens = maxTokens,
                         )
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (error: Exception) {
-                        errors[index] = error
                     }
-                    onProgress?.invoke(
-                        SummaryGenerationProgress(
-                            stage = "正在整理对话…",
-                            completed = completedCount.incrementAndGet(),
-                            total = chunks.size,
-                        ),
-                    )
                 }
             }
         }
+    }
+    if (finished == null) {
+        // 整轮超时：已经成功的分块保留，剩下的留到下一轮重试。
+        return ChunkOutcome(partials.toList(), IOException("整理超时，已保留完成的部分"))
     }
     return ChunkOutcome(partials.toList(), errors.firstOrNull { it != null })
 }

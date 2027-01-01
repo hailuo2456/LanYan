@@ -13,10 +13,12 @@ import com.lanyan.chat.data.remote.completeResilient
 import com.lanyan.chat.data.repository.ChatRepository
 import com.lanyan.chat.data.repository.MemoryRepository
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -411,17 +413,36 @@ class MemoryConsolidator(
      * 多轮合并直到只剩一份；某批合并失败时保留该批原文，继续处理其他批。
      *
      * [systemPrompt] / [maxTokens] / [overflowNote] 由调用方区分「大纲」与「普通摘要」。
+     *
+     * 合并整体有总时限：模型迟迟不返回时直接按要点拼接收尾。
+     * 合并是整个整理流程的最后一步，卡在这里界面就永远停在「正在合并…」，
+     * 而一份没合并的大纲（各段要点依次排开）本来就完全可用。
      */
-    private suspend fun mergeTexts(
+    internal suspend fun mergeTexts(
         settings: ApiSettings,
         parts: List<String>,
         systemPrompt: String,
         maxTokens: Int,
         overflowNote: String,
+        timeoutMs: Long = MERGE_STAGE_TIMEOUT_MS,
     ): String {
-        var current = parts.map { it.trim() }.filter { it.isNotBlank() }
+        val current = parts.map { it.trim() }.filter { it.isNotBlank() }
         if (current.isEmpty()) return ""
         if (current.size == 1) return current.first()
+        val merged = withTimeoutOrNull(timeoutMs) {
+            mergeLoop(current, settings, systemPrompt, maxTokens, overflowNote)
+        }
+        return merged ?: joinParts(current, overflowNote)
+    }
+
+    private suspend fun mergeLoop(
+        start: List<String>,
+        settings: ApiSettings,
+        systemPrompt: String,
+        maxTokens: Int,
+        overflowNote: String,
+    ): String {
+        var current = start
         while (current.size > 1) {
             val batches = mutableListOf<String>()
             val builder = StringBuilder()
@@ -436,13 +457,7 @@ class MemoryConsolidator(
             if (builder.isNotEmpty()) batches += builder.toString()
             if (batches.size >= current.size) {
                 // 单个片段就超过上限，无法再合并，直接拼接；限制长度，避免把超大文本写进会话摘要
-                val joined = current.joinToString("\n\n")
-                return if (joined.length > MAX_OUTLINE_FALLBACK_CHARS) {
-                    joined.take((MAX_OUTLINE_FALLBACK_CHARS - overflowNote.length).coerceAtLeast(0)) +
-                        overflowNote
-                } else {
-                    joined
-                }
+                return joinParts(current, overflowNote)
             }
             val merged = arrayOfNulls<String>(batches.size)
             coroutineScope {
@@ -459,6 +474,9 @@ class MemoryConsolidator(
                                     ),
                                     maxTokens = maxTokens,
                                 )
+                            } catch (timeout: TimeoutCancellationException) {
+                                // 这一批超时：保留它自己的原文要点，不让整份合并失败。
+                                batch
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
                             } catch (error: Exception) {
@@ -471,6 +489,17 @@ class MemoryConsolidator(
             current = merged.mapIndexed { index, text -> text ?: batches[index] }
         }
         return current.first()
+    }
+
+    /** 合并失败或超时的兜底：直接按顺序拼要点，并限制长度。 */
+    private fun joinParts(parts: List<String>, overflowNote: String): String {
+        val joined = parts.joinToString("\n\n")
+        return if (joined.length > MAX_OUTLINE_FALLBACK_CHARS) {
+            joined.take((MAX_OUTLINE_FALLBACK_CHARS - overflowNote.length).coerceAtLeast(0)) +
+                overflowNote
+        } else {
+            joined
+        }
     }
 
     /**
@@ -602,6 +631,13 @@ class MemoryConsolidator(
         const val MAX_FALLBACK_DB_TRANSCRIPT_CHARS = com.lanyan.chat.data.local.LongMessageText.MAX_TRANSCRIPT_DB_CHARS
         /** 合并多段要点时单次请求的长度上限。 */
         const val MAX_MERGE_CHARS = 6_000
+        /**
+         * 合并阶段的总时限。
+         *
+         * 合并是整理流程的最后一步：模型迟迟不返回时，宁可拿一份「没合并的大纲」
+         * （各段要点依次排开，本来就完全可用），也不能让界面永远停在「正在合并…」。
+         */
+        const val MERGE_STAGE_TIMEOUT_MS = 240_000L
         /** 合并失败时直接拼接分块要点的最大长度，避免会话摘要过大。 */
         const val MAX_OUTLINE_FALLBACK_CHARS = com.lanyan.chat.data.local.LongMessageText.MAX_SUMMARY_CHARS
         const val OUTLINE_SYSTEM_PROMPT =

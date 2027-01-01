@@ -5,6 +5,7 @@ import com.lanyan.chat.data.model.PromptMessage
 import com.lanyan.chat.data.model.ReasoningEffort
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeout
 import java.io.IOException
 
 /**
@@ -20,12 +21,21 @@ import java.io.IOException
  * 输出额度，max_tokens 太小时只返回 reasoning_content、不返回正文。这里做两件事：
  * 1. 后台任务不沿用用户的思考强度设置，尽量不让思考吃掉输出；
  * 2. 如果正文仍为空，下一次尝试把 max_tokens 翻倍（最多到用户设置的上限）。
+ *
+ * ### 为什么每次尝试都要有总时限
+ *
+ * OkHttp 的 readTimeout(300 秒) 是「两次读之间的最长间隔」，不是整个请求的时长：
+ * 服务端只要一直有数据在流（推理模型的思考、网关的心跳），连接就不会被判超时，
+ * 请求就能无限期挂着 —— 界面表现就是永远停在「正在合并…」。
+ * 所以单次尝试必须有独立的总时限；超时按失败处理，由调用方决定怎么降级。
  */
 suspend fun ModelGateway.completeResilient(
     settings: ApiSettings,
     messages: List<PromptMessage>,
     maxTokens: Int,
     attempts: Int = 4,
+    /** 单次尝试的总时限。 */
+    attemptTimeoutMs: Long = ATTEMPT_TIMEOUT_MS,
 ): String {
     // 后台摘要/大纲不需要深度思考；把 profile 里的思考强度在副本里归零。
     val baseSettings = settings.copy(
@@ -37,23 +47,33 @@ suspend fun ModelGateway.completeResilient(
     )
     val ceiling = settings.maxTokens.coerceAtLeast(maxTokens).coerceAtLeast(1)
     var budget = maxTokens.coerceAtLeast(1)
+    var doublings = 0
     var lastError: Exception? = null
     repeat(attempts) { attempt ->
         var sawReasoning = false
         try {
-            val text = streamChat(
-                settings = baseSettings.copy(maxTokens = budget),
-                messages = messages,
-                onDelta = {},
-                onReasoning = { sawReasoning = true },
-                onTruncatedNotice = {},
-            )
+            val text = withTimeout(attemptTimeoutMs) {
+                streamChat(
+                    settings = baseSettings.copy(maxTokens = budget),
+                    messages = messages,
+                    onDelta = {},
+                    onReasoning = { sawReasoning = true },
+                    onTruncatedNotice = {},
+                )
+            }
             if (text.isNotBlank()) return text
             lastError = IOException(
                 if (sawReasoning) "模型只返回了思考内容，没有返回正文" else "模型没有返回文本内容",
             )
             // 空正文通常是输出额度被思考/中间过程消耗完了，下一次把输出上限翻倍。
-            if (budget < ceiling) budget = (budget * 2).coerceAtMost(ceiling)
+            if (budget < ceiling && doublings < MAX_EMPTY_CONTENT_DOUBLINGS) {
+                budget = (budget * 2).coerceAtMost(ceiling)
+                doublings++
+            } else {
+                // 额度已经翻到上限、还是空正文：再试几次也是同样结果，直接失败。
+                // 否则每次重试都要再等一遍模型，界面就会一直停在同一个阶段。
+                return@repeat
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -80,3 +100,18 @@ private fun Throwable.isRetryableNetworkError(): Boolean {
 }
 
 private const val RETRY_DELAY_MS = 1_200L
+
+/**
+ * 单次后台调用的总时限。
+ *
+ * 摘要/大纲/合并都是后台任务，宁可失败重来，也不能把界面永远卡在同一个阶段。
+ */
+private const val ATTEMPT_TIMEOUT_MS = 180_000L
+
+/**
+ * 「空正文」时最多把输出额度翻倍几次。
+ *
+ * 翻倍是给「思考内容把输出额度吃光」这种情况留的余地；
+ * 但推理模型一旦开思考，给多少额度都先用来思考，翻倍只会让每次重试更慢。
+ */
+private const val MAX_EMPTY_CONTENT_DOUBLINGS = 1

@@ -9,7 +9,7 @@
 ![Platform](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.0.21-7F52FF?logo=kotlin&logoColor=white)
 ![Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white)
-![Version](https://img.shields.io/badge/version-1.22.0-blue)
+![Version](https://img.shields.io/badge/version-1.22.1-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
 ---
@@ -64,6 +64,7 @@
 - **聊天背景**：设置 → 外观 可选择一张图片作为聊天页背景，自动叠加半透明蒙层保证可读性
 - **聊天记录导入导出**：单个对话可导出为 zip（含图片与附件）到系统下载目录，也可导入恢复为新会话
 - **DeepSeek 分享导入**：粘贴 DeepSeek 分享链接，直接把那份对话转成澜言会话，**图片一并下载**；导入后立刻进入对话，历史整理在后台进行并显示实时进度（可跳过），整理期间发消息会等整理完成，避免第一轮只看到最近几条
+- **整理不会卡死**：后台整理的每个阶段都有总时限（单次调用 3 分钟、分块整轮 10 分钟、合并 4 分钟），超时自动降级 —— 已完成的分块照常保留，合并超时就直接按要点拼接收尾；界面显示「已用多久」，随时可以跳过
 - **群组模式（Beta）**：选取 2–4 个已有对话作为智能体，拉进同一个群聊依次发言
 - **Agent 记忆**：短期上下文 + 长期用户记忆 + 会话摘要三层结构，自动提取偏好与事实，可手动管理
 - **体验细节**：AI 生成首页开场问题（本地缓存省 Token）、自动会话标题、深浅色主题、启动动画、头像裁剪
@@ -78,9 +79,9 @@
 
 ## 🚀 下载与安装
 
-[![Download APK](https://img.shields.io/badge/下载-LanYan--1.22.0.apk-2ea44f?logo=android&logoColor=white)](https://github.com/hailuo2456/LanYan/releases/latest)
+[![Download APK](https://img.shields.io/badge/下载-LanYan--1.22.1.apk-2ea44f?logo=android&logoColor=white)](https://github.com/hailuo2456/LanYan/releases/latest)
 
-点击上方按钮前往 [Releases](https://github.com/hailuo2456/LanYan/releases) 下载最新的 `LanYan-1.22.0.apk`，源码压缩包也在同一页面提供。
+点击上方按钮前往 [Releases](https://github.com/hailuo2456/LanYan/releases) 下载最新的 `LanYan-1.22.1.apk`，源码压缩包也在同一页面提供。
 
 > 想体验旧版？见 [历史版本归档（1.0.0 – 1.4.0）](https://github.com/hailuo2456/LanYan/releases/tag/legacy-builds)（已废弃的液态玻璃 Beta 未收录）。
 
