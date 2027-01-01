@@ -92,6 +92,7 @@ import com.lanyan.chat.data.model.ThemeStyle
 import com.lanyan.chat.ui.theme.LocalAppStyle
 import com.lanyan.chat.ui.theme.SettingsStyle
 import com.lanyan.chat.ui.theme.customThemeTemplate
+import com.lanyan.chat.ui.theme.dynamicColorSupported
 import com.lanyan.chat.ui.theme.parseCustomTheme
 import com.lanyan.chat.ui.MainUiState
 import com.lanyan.chat.ui.components.AvatarCropDialog
@@ -113,6 +114,7 @@ fun SettingsScreen(
     onThemeChange: (ThemeMode) -> Unit,
     onThemeStyleChange: (ThemeStyle) -> Unit,
     onCustomThemeChange: (String) -> Unit,
+    onDynamicColorChange: (Boolean) -> Unit,
     onOpenMemories: () -> Unit,
     onGroupModeChange: (Boolean) -> Unit,
     onExportConversation: (String) -> Unit,
@@ -127,6 +129,7 @@ fun SettingsScreen(
 ) {
     val appStyle = LocalAppStyle.current
     val context = LocalContext.current
+    val dynamicSupported = dynamicColorSupported
     val loadedSettings = state.settings
     var form by remember {
         mutableStateOf(
@@ -286,6 +289,30 @@ fun SettingsScreen(
                             },
                             modifier = Modifier.fillMaxWidth(),
                         ) { Text("编辑自定义主题") }
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("动态取色（Material You）", fontWeight = FontWeight.Medium)
+                            Text(
+                                when {
+                                    !dynamicSupported -> "需要 Android 12 及以上版本才能跟随壁纸取色"
+                                    form.themeStyle == ThemeStyle.CUSTOM -> "当前是自定义主题，动态取色不生效"
+                                    else -> "全局配色跟随系统壁纸与系统主题"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Switch(
+                            checked = form.dynamicColor && dynamicSupported,
+                            enabled = dynamicSupported,
+                            onCheckedChange = { enabled ->
+                                form = form.copy(dynamicColor = enabled)
+                                onDynamicColorChange(enabled)
+                            },
+                        )
                     }
                     Spacer(Modifier.height(14.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {

@@ -1,6 +1,7 @@
 package com.lanyan.chat.ui.theme
 
 import androidx.compose.ui.graphics.Color
+import com.lanyan.chat.data.model.ThemeStyle
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -151,5 +152,76 @@ class ThemeTest {
     fun `sidebar width is clamped to a usable range`() {
         assertEquals(240, CustomTheme(sidebarWidth = 10).toAppStyle().sidebarWidth)
         assertEquals(420, CustomTheme(sidebarWidth = 9999).toAppStyle().sidebarWidth)
+    }
+
+    @Test
+    fun `dynamic color wins over built in presets when supported`() {
+        assertEquals(
+            ColorSource.DYNAMIC,
+            resolveColorSource(
+                themeStyle = ThemeStyle.LANYAN,
+                hasCustomTheme = false,
+                dynamicEnabled = true,
+                dynamicSupported = true,
+            ),
+        )
+        assertEquals(
+            ColorSource.DYNAMIC,
+            resolveColorSource(
+                themeStyle = ThemeStyle.DEEPSEEK,
+                hasCustomTheme = true,
+                dynamicEnabled = true,
+                dynamicSupported = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `dynamic color falls back to presets when off or unsupported`() {
+        assertEquals(
+            ColorSource.PRESET,
+            resolveColorSource(
+                themeStyle = ThemeStyle.LANYAN,
+                hasCustomTheme = false,
+                dynamicEnabled = false,
+                dynamicSupported = true,
+            ),
+        )
+        assertEquals(
+            ColorSource.PRESET,
+            resolveColorSource(
+                themeStyle = ThemeStyle.LANYAN,
+                hasCustomTheme = false,
+                dynamicEnabled = true,
+                dynamicSupported = false,
+            ),
+        )
+    }
+
+    @Test
+    fun `custom theme keeps its own colors even with dynamic color on`() {
+        assertEquals(
+            ColorSource.CUSTOM,
+            resolveColorSource(
+                themeStyle = ThemeStyle.CUSTOM,
+                hasCustomTheme = true,
+                dynamicEnabled = true,
+                dynamicSupported = true,
+            ),
+        )
+        assertEquals(
+            ColorSource.PRESET,
+            resolveColorSource(
+                themeStyle = ThemeStyle.CUSTOM,
+                hasCustomTheme = false,
+                dynamicEnabled = true,
+                dynamicSupported = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `material corner radius follows material you scale`() {
+        assertEquals(16, MATERIAL_CORNER_RADIUS)
     }
 }

@@ -106,6 +106,7 @@ class SettingsStore(private val context: Context) {
                 ThemeStyle.entries.firstOrNull { it.name == stored }
             } ?: ThemeStyle.LANYAN,
             customThemeJson = values[Keys.CUSTOM_THEME] ?: "",
+            dynamicColor = values[Keys.DYNAMIC_COLOR] ?: ApiSettings().dynamicColor,
             profiles = profiles,
             activeProfileId = values[Keys.ACTIVE_PROFILE],
             groupModeEnabled = values[Keys.GROUP_MODE] ?: false,
@@ -166,6 +167,7 @@ class SettingsStore(private val context: Context) {
             values[Keys.THEME_MODE] = settings.themeMode.name
             values[Keys.THEME_STYLE] = settings.themeStyle.name
             values[Keys.CUSTOM_THEME] = settings.customThemeJson
+            values[Keys.DYNAMIC_COLOR] = settings.dynamicColor
             values[Keys.GROUP_MODE] = settings.groupModeEnabled
             values[Keys.SUGGESTIONS_ENABLED] = settings.suggestionsEnabled
             values[Keys.MODEL_PROFILES] = settingsJson.encodeToString(
@@ -210,6 +212,10 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setCustomThemeJson(json: String) {
         context.settingsDataStore.edit { it[Keys.CUSTOM_THEME] = json }
+    }
+
+    suspend fun setDynamicColor(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.DYNAMIC_COLOR] = enabled }
     }
 
     private fun profileKey(id: String) = "api_key_$id"
@@ -292,6 +298,7 @@ class SettingsStore(private val context: Context) {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val THEME_STYLE = stringPreferencesKey("theme_style")
         val CUSTOM_THEME = stringPreferencesKey("custom_theme")
+        val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
         val USER_AVATAR = stringPreferencesKey("user_avatar")
         val AI_AVATAR = stringPreferencesKey("ai_avatar")
         val CHAT_BACKGROUND = stringPreferencesKey("chat_background")

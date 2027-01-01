@@ -56,6 +56,7 @@ class MainActivity : ComponentActivity() {
                 themeMode = state.settings.themeMode,
                 themeStyle = state.settings.themeStyle,
                 customThemeJson = state.settings.customThemeJson,
+                dynamicColor = state.settings.dynamicColor,
             ) {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     NavHost(
@@ -110,6 +111,7 @@ class MainActivity : ComponentActivity() {
                                         onThemeChange = mainViewModel::setThemeMode,
                                         onThemeStyleChange = mainViewModel::setThemeStyle,
                                         onCustomThemeChange = mainViewModel::setCustomThemeJson,
+                                        onDynamicColorChange = mainViewModel::setDynamicColor,
                                         onOpenMemories = { navController.navigate("memories") },
                                         onGroupModeChange = mainViewModel::setGroupMode,
                                         onExportConversation = mainViewModel::exportConversation,

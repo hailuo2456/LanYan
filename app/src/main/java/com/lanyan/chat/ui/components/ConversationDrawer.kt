@@ -1,6 +1,7 @@
 package com.lanyan.chat.ui.components
 
 import android.graphics.Bitmap
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -23,7 +24,6 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Edit
@@ -56,16 +56,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import com.lanyan.chat.R
 import com.lanyan.chat.data.local.ConversationEntity
 import com.lanyan.chat.data.local.FileOutlineTranscriptStore
 import com.lanyan.chat.domain.buildOutlineContextPrompt
@@ -118,9 +122,7 @@ fun ConversationDrawer(
         ) {
             if (!deepSeekSidebar) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 8.dp)) {
-                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Spacer(Modifier.width(10.dp))
-                    Text("澜言", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    LanYanLogo()
                 }
                 Spacer(Modifier.height(22.dp))
                 Button(
@@ -150,17 +152,12 @@ fun ConversationDrawer(
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                 )
             } else {
-                // DeepSeek chat-demo 侧栏：蓝色品牌字、白色胶囊新对话、细分隔线和日期分组。
+                // DeepSeek chat-demo 侧栏：品牌 logo、白色胶囊新对话、细分隔线和日期分组。
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(start = 6.dp, top = 12.dp, bottom = 12.dp, end = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        "澜言",
-                        color = MaterialTheme.colorScheme.primary,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                    )
+                    LanYanLogo()
                 }
                 Surface(
                     shape = RoundedCornerShape(100),
@@ -353,6 +350,21 @@ fun ConversationDrawer(
             },
         )
     }
+}
+
+/**
+ * 澜言品牌 logo：圆环 + 水波（与桌面图标同形，但去掉了那层蓝色渐变底）。
+ *
+ * 描边走当前主题的中性色，深浅主题都清晰，也不会再是蓝底蓝字的一团。
+ */
+@Composable
+private fun LanYanLogo(modifier: Modifier = Modifier, size: Dp = 30.dp) {
+    Image(
+        painter = painterResource(R.drawable.ic_lanyan_mark),
+        contentDescription = "澜言",
+        colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.onSurface),
+        modifier = modifier.size(size),
+    )
 }
 
 /**

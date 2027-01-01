@@ -1494,6 +1494,11 @@ class MainViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch { container.settingsStore.setCustomThemeJson(json) }
     }
 
+    /** 开关 Material You 动态取色（全局配色跟随系统壁纸）。 */
+    fun setDynamicColor(enabled: Boolean) {
+        viewModelScope.launch { container.settingsStore.setDynamicColor(enabled) }
+    }
+
     fun clearSummary(conversationId: String) {
         viewModelScope.launch(Dispatchers.IO) {
             container.chatRepository.clearSummary(conversationId)

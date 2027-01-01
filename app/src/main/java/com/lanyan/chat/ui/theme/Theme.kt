@@ -1,16 +1,20 @@
 package com.lanyan.chat.ui.theme
 
+import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.lanyan.chat.data.model.ThemeMode
@@ -438,11 +442,47 @@ fun customThemeTemplate(): String = """
     }
 """.trimIndent()
 
+/**
+ * 配色来源：决定全局窗口用哪套颜色。
+ *
+ * - [DYNAMIC]：Material You 动态取色，配色跟随系统壁纸（Android 12+）。
+ * - [PRESET]：内置预设（澜言默认 / DeepSeek 风格）。
+ * - [CUSTOM]：用户自定义主题 JSON 里显式写下的配色。
+ */
+internal enum class ColorSource { DYNAMIC, PRESET, CUSTOM }
+
+/**
+ * 决定配色来源。
+ *
+ * 优先级：用户自定义配色 > 动态取色 > 内置预设。
+ * 自定义主题里每一个色槽都是用户自己写的，动态取色不该把它覆盖掉；
+ * 动态取色只在开关打开且系统支持（Android 12+）时才参与。
+ */
+internal fun resolveColorSource(
+    themeStyle: ThemeStyle,
+    hasCustomTheme: Boolean,
+    dynamicEnabled: Boolean,
+    dynamicSupported: Boolean,
+): ColorSource = when {
+    themeStyle == ThemeStyle.CUSTOM -> if (hasCustomTheme) ColorSource.CUSTOM else ColorSource.PRESET
+    dynamicEnabled && dynamicSupported -> ColorSource.DYNAMIC
+    else -> ColorSource.PRESET
+}
+
+/** Material You 风格下的基础圆角（对应 Material 3 的 large 档）。 */
+internal const val MATERIAL_CORNER_RADIUS = 16
+
+/** 系统是否支持 Material You 动态取色（Android 12 / API 31 起）。 */
+internal val dynamicColorSupported: Boolean
+    get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+
 @Composable
 fun LanYanTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
     themeStyle: ThemeStyle = ThemeStyle.LANYAN,
     customThemeJson: String = "",
+    /** 是否使用 Material You 动态取色（跟随系统壁纸配色，Android 12+ 生效）。 */
+    dynamicColor: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     val darkTheme = when (themeMode) {
@@ -455,16 +495,43 @@ fun LanYanTheme(
         ThemeStyle.DEEPSEEK -> if (darkTheme) DeepSeekDark else DeepSeekLight
         ThemeStyle.CUSTOM -> parseCustomTheme(customThemeJson)
     }
-    val colorScheme = config?.let { schemeFrom(it) }
-        ?: if (darkTheme) DarkColors else LightColors
-    val appStyle = config?.toAppStyle() ?: AppStyle()
-    val shapes = Shapes(
-        extraSmall = RoundedCornerShape(appStyle.radiusTiny),
-        small = RoundedCornerShape(appStyle.radiusSmall),
-        medium = RoundedCornerShape(appStyle.radiusMedium),
-        large = RoundedCornerShape(appStyle.radiusLarge),
-        extraLarge = RoundedCornerShape(appStyle.radiusXLarge),
+    val source = resolveColorSource(
+        themeStyle = themeStyle,
+        hasCustomTheme = config != null,
+        dynamicEnabled = dynamicColor,
+        dynamicSupported = dynamicColorSupported,
     )
+    // 动态取色只在 Android 12+ 可用；低版本自动回退到内置配色。
+    val dynamicScheme = if (source == ColorSource.DYNAMIC && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        val context = LocalContext.current
+        if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+    } else null
+    val colorScheme = dynamicScheme
+        ?: config?.let { schemeFrom(it) }
+        ?: if (darkTheme) DarkColors else LightColors
+    // 动态取色时统一走 Material You 的圆润造型；自定义主题保留用户自己写的圆角。
+    val appStyle = if (source == ColorSource.DYNAMIC) {
+        (config?.toAppStyle() ?: AppStyle()).copy(cornerRadius = MATERIAL_CORNER_RADIUS)
+    } else {
+        config?.toAppStyle() ?: AppStyle()
+    }
+    val shapes = if (source == ColorSource.DYNAMIC) {
+        Shapes(
+            extraSmall = RoundedCornerShape(4.dp),
+            small = RoundedCornerShape(8.dp),
+            medium = RoundedCornerShape(12.dp),
+            large = RoundedCornerShape(16.dp),
+            extraLarge = RoundedCornerShape(28.dp),
+        )
+    } else {
+        Shapes(
+            extraSmall = RoundedCornerShape(appStyle.radiusTiny),
+            small = RoundedCornerShape(appStyle.radiusSmall),
+            medium = RoundedCornerShape(appStyle.radiusMedium),
+            large = RoundedCornerShape(appStyle.radiusLarge),
+            extraLarge = RoundedCornerShape(appStyle.radiusXLarge),
+        )
+    }
     CompositionLocalProvider(LocalAppStyle provides appStyle) {
         MaterialTheme(
             colorScheme = colorScheme,

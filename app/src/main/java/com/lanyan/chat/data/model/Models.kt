@@ -22,6 +22,12 @@ data class ApiSettings(
     val themeStyle: ThemeStyle = ThemeStyle.LANYAN,
     /** 自定义主题的 JSON（格式见设置页与使用手册）。 */
     val customThemeJson: String = "",
+    /**
+     * 是否使用 Material You 动态取色：全局配色跟随系统壁纸（Android 12+ 生效）。
+     *
+     * 自定义主题里用户自己写死了配色，选自定义主题时这项不生效。
+     */
+    val dynamicColor: Boolean = true,
     val profiles: List<ModelProfile> = emptyList(),
     val activeProfileId: String? = null,
     /**
