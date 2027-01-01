@@ -15,7 +15,6 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -68,12 +67,16 @@ fun SummaryGenerationOverlay(
                 Spacer(Modifier.height(28.dp))
                 if (state.running) {
                     if (state.total > 0) {
-                        LinearProgressIndicator(
+                        DashLinearProgressIndicator(
                             progress = { (state.completed.toFloat() / state.total).coerceIn(0f, 1f) },
+                            height = 10.dp,
                             modifier = Modifier.fillMaxWidth(),
                         )
                     } else {
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        DashLinearProgressIndicator(
+                            height = 10.dp,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                     }
                 } else {
                     val succeeded = state.error == null && state.stage == "已完成" && state.warning == null

@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import com.lanyan.chat.ui.components.DashLinearProgressIndicator
 import com.lanyan.chat.ui.components.LanYanAlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -758,8 +759,9 @@ fun SettingsScreen(
                                         style = MaterialTheme.typography.bodySmall,
                                     )
                                     Spacer(Modifier.height(8.dp))
-                                    LinearProgressIndicator(
+                                    DashLinearProgressIndicator(
                                         progress = { progress },
+                                        height = 10.dp,
                                         modifier = Modifier.fillMaxWidth(),
                                     )
                                 }
@@ -896,7 +898,7 @@ fun SettingsScreen(
                             onQueryChange = { searchQuery = it },
                             modifier = Modifier.fillMaxWidth(),
                         )
-                        if (state.testingConnection) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        if (state.testingConnection) DashLinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                         val q = searchQuery.trim()
                         if (q.isEmpty()) {
                             SETTINGS_HOME_GROUPS.forEach { group ->
