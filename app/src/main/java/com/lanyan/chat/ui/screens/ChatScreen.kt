@@ -71,6 +71,9 @@ import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Tune
 import com.lanyan.chat.ui.components.DashLinearProgressIndicator
 import com.lanyan.chat.ui.components.LanYanAlertDialog
+import com.lanyan.chat.ui.components.MessageUsageChip
+import com.lanyan.chat.ui.components.MessageUsageDialog
+import com.lanyan.chat.ui.components.parseUsedMemoryIds
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -123,6 +126,7 @@ import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.lanyan.chat.data.local.ConversationEntity
+import com.lanyan.chat.data.local.MemoryEntity
 import com.lanyan.chat.data.local.MessageEntity
 import com.lanyan.chat.data.model.DeliveryStatus
 import com.lanyan.chat.data.model.MessageRole
@@ -474,6 +478,9 @@ private fun ChatContent(
     val conversationsById = remember(state.conversations) {
         state.conversations.associateBy { it.id }
     }
+    val memoriesById = remember(state.memories) {
+        state.memories.associateBy { it.id }
+    }
     val onModelClick: () -> Unit = {
         if (state.currentConversationId != null) {
             showModelLocked = true
@@ -738,6 +745,7 @@ private fun ChatContent(
                                 aiAvatar = sender?.aiAvatarPath ?: aiAvatar,
                                 senderName = message.senderName ?: sender?.title,
                                 showSender = isGroup,
+                                memoriesById = memoriesById,
                                 onEdit = if (!isGroup && message.role == MessageRole.USER) {
                                     {
                                         editingMessage = message
@@ -1156,6 +1164,7 @@ private fun MessageItem(
     aiAvatar: String?,
     senderName: String? = null,
     showSender: Boolean = false,
+    memoriesById: Map<String, MemoryEntity> = emptyMap(),
     onEdit: (() -> Unit)? = null,
     /** 折叠块展开/收起时的回调，用于暂停自动滚动。 */
     onToggleReasoning: () -> Unit,
@@ -1306,43 +1315,20 @@ private fun MessageItem(
                 message.errorText?.let {
                     Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (message.promptTokens > 0 || message.completionTokens > 0) {
-                        Text(
-                            buildString {
-                                if (message.promptTokens > 0) append("输入 ${message.promptTokens}")
-                                if (message.cacheHitTokens > 0) {
-                                    if (isNotEmpty()) append(" · ")
-                                    append("缓存命中 ${message.cacheHitTokens}")
-                                    if (message.promptTokens > 0) {
-                                        append("(${message.cacheHitTokens * 100 / message.promptTokens}%)")
-                                    }
-                                }
-                                if (message.completionTokens > 0) {
-                                    if (isNotEmpty()) append(" · ")
-                                    append("输出 ${message.completionTokens}")
-                                }
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(start = 4.dp),
-                        )
+                val memoryIds = parseUsedMemoryIds(message.usedMemoryIds)
+                val hasStats = message.promptTokens > 0 || message.completionTokens > 0 ||
+                    memoryIds.isNotEmpty() || message.usedSummary
+                var showUsageDialog by remember(message.id) { mutableStateOf(false) }
+                if (hasStats) {
+                    Box(modifier = Modifier.fillMaxWidth().padding(top = 2.dp)) {
+                        MessageUsageChip(onClick = { showUsageDialog = true })
                     }
-                    val memoryCount = message.usedMemoryIds.split(',').count { it.isNotBlank() }
-                    if (memoryCount > 0 || message.usedSummary) {
-                        Icon(Icons.Rounded.Memory, null, modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.primary)
-                        Text(
-                            buildString {
-                                if (memoryCount > 0) append("已关联 $memoryCount 条记忆")
-                                if (message.usedSummary) append(if (memoryCount > 0) " · 已调用摘要" else "已调用会话摘要")
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(start = 4.dp),
+                    if (showUsageDialog) {
+                        MessageUsageDialog(
+                            message = message,
+                            memoriesById = memoriesById,
+                            onDismiss = { showUsageDialog = false },
                         )
-                    }
-                    if (message.content.isNotBlank() && message.status != DeliveryStatus.STREAMING) {
-                        // 复制按钮改为点击消息后在下方出现，平时保持界面干净
                     }
                 }
                 if (actionsVisible && message.content.isNotBlank() && message.status != DeliveryStatus.STREAMING) {

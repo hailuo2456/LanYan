@@ -9,7 +9,7 @@
 ![Platform](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.0.21-7F52FF?logo=kotlin&logoColor=white)
 ![Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white)
-![Version](https://img.shields.io/badge/version-1.24.1-blue)
+![Version](https://img.shields.io/badge/version-1.24.2-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
 ---
@@ -57,6 +57,7 @@
 - **品牌 logo**：侧边栏顶部的「澜言」文字换成去蓝底的澜言标记（圆环 + 水波，与桌面图标同形），深浅主题都清晰
 - **Android 17 风格设置页**：顶部大胶囊搜索栏（真实按功能名、关键词与当前状态过滤），首页是彩色圆角图标徽章 + 标题 + 当前状态副标题的分组圆角卡片；点进分类平滑切换子页，支持系统返回手势逐级退回，所有原有设置项保留
 - **弹窗与过渡动画统一**：所有弹窗统一 28dp 大圆角 + 主题容器色，进出带缩放淡入淡出；侧边栏会话菜单展开/收起带缩放动画；Snackbar 改为深色不刺眼的圆角胶囊；下拉菜单圆角加大；页面切换带轻微滑动 + 淡入淡出
+- **消息数据详情收进小按钮**：AI 消息底部原来的「输入 / 缓存命中 / 输出 token + 已调用摘要 / 已关联记忆」长串文字改为 26dp 高的「数据详情」小胶囊按钮；点开弹窗查看完整 Token 用量（输入、输出、缓存命中与命中率、未命中、合计）、摘要/长期记忆调用状态，以及命中的长期记忆原文列表，小屏手机不再挤占空间
 - **分段破折线进度条**：下载更新、重新生成大纲/摘要（含分段填充与准备阶段的接力流动）和自动整理大纲顶部横幅，统一改为 Android 16/17 风格的圆头短节进度条，节间留缝、不再是一整条实心线
 - **LanYan Sans 字体**：内置基于开源 Noto Sans SC 裁剪常用汉字的三个字重（SIL OFL 1.1，许可证见 `app/src/main/assets/licenses/OFL-NotoSansSC.txt`），全局统一现代黑体与字距，生僻字自动回退系统字体
 - **思考强度**：可为支持推理的模型设置默认 / 低 / 中 / 高，自动适配各家不同的参数格式
@@ -86,9 +87,9 @@
 
 ## 🚀 下载与安装
 
-[![Download APK](https://img.shields.io/badge/下载-LanYan--1.24.1.apk-2ea44f?logo=android&logoColor=white)](https://github.com/hailuo2456/LanYan/releases/latest)
+[![Download APK](https://img.shields.io/badge/下载-LanYan--1.24.2.apk-2ea44f?logo=android&logoColor=white)](https://github.com/hailuo2456/LanYan/releases/latest)
 
-点击上方按钮前往 [Releases](https://github.com/hailuo2456/LanYan/releases) 下载最新的 `LanYan-1.24.1.apk`，源码压缩包也在同一页面提供。
+点击上方按钮前往 [Releases](https://github.com/hailuo2456/LanYan/releases) 下载最新的 `LanYan-1.24.2.apk`，源码压缩包也在同一页面提供。
 
 > 想体验旧版？见 [历史版本归档（1.0.0 – 1.4.0）](https://github.com/hailuo2456/LanYan/releases/tag/legacy-builds)（已废弃的液态玻璃 Beta 未收录）。
 
